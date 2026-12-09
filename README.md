@@ -1,8 +1,8 @@
-# FeiMaoTecPlanner V1.2.6
+# FeiMaoTecPlanner V1.3.0
 
-最新正式版本為 **FeiMaoTecPlanner V1.2.6**；下載套件完整解壓後執行 `FMTPlanner-V1.2.6.exe`，保留同資料夾的相依檔案。
+下載 **FeiMaoTecPlanner V1.3.0** 可攜式套件，完整解壓縮後，在解壓目錄中執行 `FMTPlanner-V1.3.0.exe`。
 
-> 已通過編譯、92 組離線功能回歸及 10 分鐘連續運行測試；資源紀錄見 [V1.2.6 發布驗證](FMT/RELEASE-AUDIT-V1.2.6.md)。尚未完成實機／實飛驗證，不宣稱已排除所有不定時閃退。
+> 本版新增 PCB3 油量 HUD、P400 工程設定直接輸入，以及登入帳密記憶。[V1.3.0 發布驗證](FMT/RELEASE-AUDIT-V1.3.0.md)
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.1.6/FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="420">
@@ -14,14 +14,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.2.6/FMTPlanner-V1.2.6.zip"><strong>下載 FMTPlanner V1.2.6</strong></a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip"><strong>下載 FMTPlanner V1.3.0</strong></a>
   ·
   <a href="README-FMT.md">繁體中文圖文操作手冊</a>
   ·
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.2.6">版本發布頁</a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.0">版本發布頁</a>
 </p>
 
-![Version](https://img.shields.io/badge/version-V1.2.6-22a9dc)
+![Version](https://img.shields.io/badge/version-V1.3.0-22a9dc)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078d4)
 ![Package](https://img.shields.io/badge/package-portable%20ZIP-35a853)
 ![Language](https://img.shields.io/badge/UI-English%20%7C%20繁體中文-f0ad00)
@@ -30,8 +30,8 @@
 
 | 項目 | 內容 |
 |---|---|
-| 軟體名稱 | **FeiMaoTecPlanner V1.2.6** |
-| 執行檔 | 本機建置 **FMTPlanner.exe**；下載套件 **FMTPlanner-V1.2.6.exe** |
+| 軟體名稱 | **FeiMaoTecPlanner V1.3.0** |
+| 執行檔 | 本機建置 **FMTPlanner.exe**；下載套件 **FMTPlanner-V1.3.0.exe** |
 | 公司／品牌 | **FMT 飛貓科技** |
 | 基礎專案 | ArduPilot Mission Planner |
 | 支援系統 | Windows |
@@ -39,7 +39,16 @@
 | 支援構型 | 多旋翼、定翼機、VTOL／QuadPlane |
 | 介面語言 | 預設英文，可使用繁體中文 |
 
-## V1.2.6 主要更新
+## V1.3.0 主要更新
+
+- **HUD 看油量。** 左側空速（AS）與電池之間以油泵圖示、指針及百分比顯示 PCB3 的 `fuel_level_pct`。節點編號可變。收到 0% 會顯示空箱，超過 3 秒沒有有效讀值則收起儀表。
+- **查看 DroneCAN 來源。** 在 HUD 按右鍵選「油量遙測（DroneCAN）」，可查看接收狀態，或在自動搜尋、CAN1、CAN2 與僅接收現有遙測之間切換。
+- **P400 工程設定。** 整數欄位可直接輸入，手冊選項供參考。新模式或舊手冊未列出的頻率可交由模組判定。頻率表寫入前備份，寫入後逐筆讀回比對。
+- **記住帳號和密碼。** 勾選後成功登入一次，下次開啟會自動填好兩欄，再按 **Sign in** 即可。密碼由 Windows 以目前使用者身分加密保存。取消勾選後，下次開啟兩欄會留白。
+
+[本版驗證範圍](FMT/RELEASE-AUDIT-V1.3.0.md) · [完整更新紀錄](CHANGELOG-FMT.md)
+
+## V1.2.6 主要更新（歷史版本）
 
 - **舵角指示器**：主頁下方「安全設定」右側開啟小儀表視窗，顯示副翼、FLAP、升降舵及方向舵。以 PWM TRIM 為中立點，使用者輸入兩端角度校正；顯示為 PWM 換算角度，並非舵面感測器實測。
 - **4.7.3 與後續參數說明**：補齊五種機型的 4.7.3 資料並修正自動下載。後續版本同名參數可顯示較舊版本的參考說明及來源；不套用未核實的單位或選項。
@@ -52,7 +61,7 @@
 
 驗證包含 92 組功能回歸、125 項 GitHub 問題專項斷言、10 分鐘 GDI／OpenGL 各 8,483 幀，以及並行和單獨各 300 次 3D 縮放／顯示切換。本次未復現先前 Error 170，仍保留追查；尚未實機／實飛驗證。
 
-[本版發布驗證與限制](FMT/RELEASE-AUDIT-V1.2.6.md) · [完整更新紀錄](CHANGELOG-FMT.md) · [GitHub 異常查核](FMT/GitHubIssueAudit-20261127.txt)。
+[V1.2.6 發布驗證與限制](FMT/RELEASE-AUDIT-V1.2.6.md) · [完整更新紀錄](CHANGELOG-FMT.md) · [GitHub 異常查核](FMT/GitHubIssueAudit-20261127.txt)。
 
 ## V1.2.5 主要更新（歷史版本）
 
@@ -128,11 +137,11 @@
 
 已完成 Release 編譯、離線／模擬測試與 ZIP 校驗；尚未完成實機端到端驗證。數傳設定、搖桿及接力控制須先在拆槳或無動力地面狀態驗證。
 
-### P400 使用重點
+### P400 工程設定（V1.3.0）
 
-1. 先中斷飛控遙測及其他占用序列埠的程式，再從「初始配置 → 硬體設備（選擇性）→ P400 數傳設定」進入。
-2. 修改 S102／S110 時，用 CONFIG 強制進入 AT，選 9600／8N1 並勾選對應選項；返回 DATA 後才採用新值，連接端須同步設定。
-3. 第三分頁選主表 ATP0 或副表 ATP1；本機保存組合不會寫入模組。模組寫入需明確確認，僅支援 S128=2、S238=1 且完整 50 筆。
+1. 從「初始配置 → 硬體設備（選擇性）→ P400 數傳設定」進入，選擇模組的 COM 埠。進入 AT 會中斷該模組的 DATA 傳輸，請先釋放該埠。
+2. 可在現有 AT 連線修改 S102（鮑率）與 S110（資料格式）。返回 DATA 後，連接端須配合模組實際採用的設定。
+3. 第三分頁可選主表 ATP0 或副表 ATP1，並輸入完整 50 筆頻率。「保存組合」只存於本機。確認寫入模組後，程式先備份原表，再寫入、讀回並逐筆比對。
 4. 頻率寫入失敗可能已部分保存，不會自動回復；配對端不會同步變更。S107 遮蔽回覆只能確認指令接受，不能驗證密碼原文。
 
 詳見 [P400 操作說明](FMT/P400-AT-README.md)、[H420 基礎參數說明](FMT/FrameParams/README.md)及[更新紀錄](CHANGELOG-FMT.md)。
@@ -173,9 +182,9 @@
 
 ## 快速開始
 
-1. 下載 [FMTPlanner-V1.2.6.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.2.6/FMTPlanner-V1.2.6.zip)。
+1. 下載 [FMTPlanner-V1.3.0.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip)。
 2. 將 ZIP **完整解壓縮**到可寫入的資料夾。
-3. 執行 **FMTPlanner-V1.2.6.exe**，不要直接在壓縮檔內啟動。
+3. 執行 **FMTPlanner-V1.3.0.exe**，不要直接在壓縮檔內啟動。
 4. 登入後選擇正確 COM 埠與傳輸速率，再按 **CONNECT／連線**。
 5. 正式使用前請變更預設密碼，並先完成飛控校正與任務安全檢查。
 
@@ -191,10 +200,10 @@
 
 ## 文件與下載
 
-- [V1.2.6 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.2.6)
-- [下載可攜式程式](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.2.6/FMTPlanner-V1.2.6.zip)
+- [V1.3.0 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.0)
+- [下載可攜式程式](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip)
 - [完整繁體中文圖文操作手冊](README-FMT.md)
-- [版本變更記錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.2.6/CHANGELOG-FMT.md)
+- [版本變更記錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/CHANGELOG-FMT.md)
 - [FMT 飛貓科技官網](https://www.feimaotec.com)
 
 ## 安全提醒

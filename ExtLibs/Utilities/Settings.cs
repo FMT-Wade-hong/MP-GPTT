@@ -562,7 +562,8 @@ namespace MissionPlanner.Utilities
             }
         }
 
-        private static void WriteSettingsAtomically(string filename, byte[] contents)
+        /// <summary>Replace a settings file under its cross-process write lock.</summary>
+        public static void WriteSettingsAtomically(string filename, byte[] contents)
         {
             using (LockConfigFile(filename))
             {

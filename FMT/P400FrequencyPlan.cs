@@ -19,7 +19,7 @@ namespace MissionPlanner.FMT
             if (text.Length == 0) return "";
             decimal value;
             if (!Regex.IsMatch(text, @"^\d+(\.\d{1,6})?$") ||
-                !decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value) || value <= 0 || value > 10000)
+                !decimal.TryParse(text, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value) || value <= 0)
                 throw new FormatException("頻率請輸入正數 MHz（最多六位小數，使用小數點），不可含單位或千分位：" + text);
             return value.ToString("0.000000", CultureInfo.InvariantCulture);
         }
@@ -44,8 +44,8 @@ namespace MissionPlanner.FMT
         public void ValidateForRadio()
         {
             Validate();
-            if (Frequencies.Any(f => string.IsNullOrEmpty(f) || decimal.Parse(f, CultureInfo.InvariantCulture) < 410m || decimal.Parse(f, CultureInfo.InvariantCulture) > 480m))
-                throw new FormatException("寫入需完整 50 筆，且每筆介於 410–480 MHz；仍須自行確認設備與使用頻段。");
+            if (Frequencies.Any(string.IsNullOrEmpty))
+                throw new FormatException("寫入此頻率表需完整 50 筆 MHz 數值。");
         }
 
         // Accept exported CSV, two-column TSV/AT table, or a single frequency per line.

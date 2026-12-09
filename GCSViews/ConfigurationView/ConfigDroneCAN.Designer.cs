@@ -15,6 +15,7 @@
         {
             if (disposing && (components != null))
             {
+                if (endMavlinkCAN != null) Disconnect();
                 components.Dispose();
             }
             base.Dispose(disposing);

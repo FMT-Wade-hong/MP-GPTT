@@ -15,7 +15,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
     {
         private readonly ComboBox ports = new ComboBox { Width = 110, DropDownStyle = ComboBoxStyle.DropDownList };
         private readonly ComboBox baud = new ComboBox { Width = 100, DropDownStyle = ComboBoxStyle.DropDownList };
-        private readonly CheckBox commandMode = new CheckBox { AutoSize = true, Text = "已用 CONFIG 強制進入 AT（9600／8N1，不送 +++）" };
+        private readonly CheckBox commandMode = new CheckBox { AutoSize = true, Text = "已在 AT 模式（不送 +++）" };
         private readonly Label status = new Label { AutoSize = true, Dock = DockStyle.Fill };
         private readonly TextBox output = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false, Dock = DockStyle.Fill };
         private readonly DataGridView grid = new DataGridView { Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect };
@@ -23,6 +23,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private readonly ConfigP400FrequencyTable frequencyEditor = new ConfigP400FrequencyTable();
         private readonly DataGridView rightGrid = new DataGridView { Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false, AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, RowHeadersVisible = false, MultiSelect = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect };
         private DataGridView selectedGrid;
+        private readonly ContextMenuStrip referenceOptions = new ContextMenuStrip();
         private readonly Label description = new Label { AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(4) };
         private static readonly int[] LeftOrder = {101,103,105,108,113,116,123,140,142,150,153,158};
         private static readonly int[] RightOrder = {102,104,107,110,213,124,133,141,217,151,154,128,125,131,132};
@@ -55,7 +56,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 60));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
-            layout.Controls.Add(new Label { AutoSize = true, Dock = DockStyle.Fill, Text = "P400 本機 DATA 埠設定｜8N1\r\n進入 AT 模式會中斷數傳，只能在地面安全狀態操作。請先中斷導控／PicoConfig 並釋放序列埠。\r\n修改 S102/S110 須用 CONFIG 強制 9600/8N1 進入 AT；返回 DATA 後採用新值。S128/S142 須單獨寫入。" }, 0, 0);
+            layout.Controls.Add(new Label { AutoSize = true, Dock = DockStyle.Fill, Text = "P400 工程版｜可直接輸入原始整數，不依模式或手冊範圍鎖定\r\n選取欄位後可開啟「參考選項」；模組決定是否接受，寫入後讀回並儲存。\r\n進入 AT 會中斷此模組數傳。CONFIG 通常使用 9600/8N1；也可用目前設定進入 AT。" }, 0, 0);
             actions.Controls.Add(ports); actions.Controls.Add(baud); actions.Controls.Add(commandMode);
             refresh = AddButton("重新整理 COM", () => { RefreshPorts(); return Task.CompletedTask; });
             connect = AddButton("進入 AT／讀取", ConnectAsync);
@@ -66,12 +67,15 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 output.Text = await client.ReadHelpAsync(item.Register, cancellation.Token);
             });
             frequency = AddButton("讀取頻率表", async () => { output.Text = await client.ReadFrequencyTableAsync(cancellation.Token); frequencyEditor.SetModuleSnapshot(output.Text); });
+            AddButton("參考選項", () => { ShowReferenceOptions(); return Task.CompletedTask; });
             write = AddButton("寫入／驗證／儲存", WriteAsync);
             resume = AddButton("返回 DATA 並釋放", async () => {
                 var dataSettings = string.Join("；", settings.Where(p => p.Register == 102 || p.Register == 110).Select(p => "S" + p.Register + "=" + P400SettingInfo.Display(client.Mode, p.Register, p.Value)));
+                bool unconfirmed = client.Unsaved;
                 await client.ReturnToDataAsync(cancellation.Token);
                 ClosePort(); status.Text = "已送出 ATA 並釋放序列埠；尚未驗證 RF 連線，請回導控確認遙測。";
                 status.Text += " DATA 連接端請使用：" + dataSettings;
+                if (unconfirmed) status.Text += " 先前修改未確認永久保存，顯示設定可能已變動。";
             });
             release = AddButton("僅釋放序列埠", () => { ClosePort(); return Task.CompletedTask; });
             cancel = new Button { Text = "取消作業", AutoSize = true };
@@ -85,7 +89,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     if (item?.Register == 107 && item.Editable) EditPassword(item, row);
                 };
                 table.Columns.Add("register", "S 編號／功能"); table.Columns.Add("name", "參數");
-                table.Columns.Add("current", "讀回值"); table.Columns.Add("proposed", "新值／選單"); table.Columns.Add("note", "說明");
+                table.Columns.Add("current", "讀回值"); table.Columns.Add("proposed", "新值（直接輸入）"); table.Columns.Add("note", "說明");
                 table.Columns.Add("default", "手冊預設值");
                 foreach (DataGridViewColumn column in table.Columns) column.ReadOnly = column.Name != "proposed";
                 table.Columns[1].Visible = table.Columns[4].Visible = false;
@@ -125,6 +129,32 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             RefreshPorts(); UpdateButtons();
         }
 
+        private void ShowReferenceOptions()
+        {
+            var table = selectedGrid;
+            var row = table?.CurrentRow;
+            var item = row?.Tag as P400Setting;
+            if (item == null || !item.Editable || item.Register == 107 || client == null) return;
+            referenceOptions.Hide();
+            while (referenceOptions.Items.Count > 0)
+            {
+                var old = referenceOptions.Items[0]; referenceOptions.Items.RemoveAt(0); old.Dispose();
+            }
+            foreach (var option in P400SettingInfo.Options(client.Mode, item.Register))
+            {
+                string value = option.Key;
+                referenceOptions.Items.Add(option.Value, null, (sender, args) => {
+                    if (busy || table.IsDisposed || row.DataGridView != table) return;
+                    table.EndEdit(); row.Cells["proposed"].Value = value;
+                });
+            }
+            if (referenceOptions.Items.Count == 0)
+            {
+                status.Text = "此欄位沒有已核實的參考選項，可直接輸入新值。"; return;
+            }
+            referenceOptions.Show(this, PointToClient(Cursor.Position));
+        }
+
         private static void FitColumns(DataGridView table)
         {
             // Explicit measurement also works before WinForms creates the native handle.
@@ -161,7 +191,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             if (differences.Length == 0) { frequencyEditor.Report("頻率表相同，未寫入。"); return; }
             var summary = string.Join("\r\n", differences.Take(10).Select(i => (i + 1) + ": " + original.Frequencies[i] + " → " + plan.Frequencies[i]));
             if (MessageBox.Show(this, "將覆蓋 ATP" + table + " 完整 50 筆（變更 " + differences.Length + " 筆）。\r\n" + summary +
-                "\r\n模組會自動保存，取消或失敗也可能已部分修改。只修改此表，不同步配對端。\r\n確認設備在地面安全狀態且頻率適用，是否寫入？", "頻率寫入確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                "\r\n模組會自動保存，取消或失敗也可能已部分修改。只修改此表，不同步配對端。是否寫入？", "頻率寫入確認", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             var backup = System.IO.Path.Combine(MissionPlanner.Utilities.Settings.GetUserDataDirectory(), "P400FrequencyPlans", "backups", "ATP" + table + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N") + ".json");
             original.Save(backup);
             frequencyEditor.Report("原表已備份：" + backup);
@@ -172,9 +202,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private void EditPassword(P400Setting item, DataGridViewRow row)
         {
             using (var dialog = new Form { Text = "S107 新通訊密碼", ClientSize = new Size(440, 155), StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false })
-            using (var input = new TextBox { Left = 15, Top = 55, Width = 400, MaxLength = 16, UseSystemPasswordChar = true })
+            using (var input = new TextBox { Left = 15, Top = 55, Width = 400, MaxLength = 0, UseSystemPasswordChar = true })
             {
-                dialog.Controls.Add(new Label { Left = 15, Top = 10, Width = 410, Height = 40, Text = "1–16 個英數字、底線、句點或連字號。\r\n留空可取消待寫入密碼，不會清除模組密碼。" });
+                dialog.Controls.Add(new Label { Left = 15, Top = 10, Width = 410, Height = 40, Text = "單行 ASCII 文字；長度由模組判定。\r\n留空可取消待寫入密碼，不會清除模組密碼。" });
                 dialog.Controls.Add(input);
                 var ok = new Button { Text = "確定", Left = 245, Top = 105 };
                 var cancelPassword = new Button { Text = "取消", Left = 335, Top = 105, DialogResult = DialogResult.Cancel };
@@ -199,11 +229,13 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             actions.Controls.Add(button); return button;
         }
 
-        private static void CheckAccess()
+        private void CheckAccess()
         {
-            if (MainV2.comPort?.BaseStream?.IsOpen == true ||
-                (MainV2.Comports != null && MainV2.Comports.ToArray().Any(p => p?.BaseStream?.IsOpen == true)))
-                throw new InvalidOperationException("導控有使用中的遙測連線，已停止 AT 操作；請先中斷連線。");
+            // Other telemetry links may stay connected; only this serial port must be available.
+            var links = (MainV2.Comports?.ToArray() ?? new MAVLinkInterface[0]).Concat(new[] { MainV2.comPort });
+            if (links.Any(p => p?.BaseStream?.IsOpen == true &&
+                string.Equals(p.BaseStream.PortName, ports.Text, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(ports.Text + " 正由遙測連線使用；請釋放此埠或選擇另一個 COM。");
         }
 
         private async Task RunAsync(Func<Task> action)
@@ -233,8 +265,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         {
             CheckAccess();
             if (ports.SelectedItem == null) throw new InvalidOperationException("請選擇 P400 DATA 序列埠。");
-            if (commandMode.Checked && baud.Text != "9600") throw new InvalidOperationException("CONFIG 強制 AT 請選 9600 bps；修改 S102/S110 後 AT 期間仍維持此速度。");
-            if (MessageBox.Show(this, "進入 AT 模式將中斷此模組的無線數傳。已確認飛機在地面安全狀態？", "P400", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             CheckAccess();
             client = new P400AtClient(new P400SerialTransport(ports.Text, int.Parse(baud.Text)), CheckAccess);
             try { await client.EnterAsync(commandMode.Checked, cancellation.Token); }
@@ -244,6 +274,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private async Task ReadAsync()
         {
+            referenceOptions.Hide();
             settings.Clear(); grid.Rows.Clear(); rightGrid.Rows.Clear();
             output.Text = await client.ReadConfigurationAsync(cancellation.Token);
             settings = await client.ReadSettingsAsync(cancellation.Token);
@@ -255,19 +286,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     P400SettingInfo.Details(client.Mode, item.Register) + (item.Editable ? "" : "\r\n" + item.Note),
                     P400SettingInfo.ManualDefault(client.Mode, item.Register));
                 grid.Rows[index].Tag = item;
-                var options = P400SettingInfo.Options(client.Mode, item.Register);
                 if (item.Register == 107 && item.Editable)
                     grid.Rows[index].Cells["proposed"] = new DataGridViewButtonCell { Value = "輸入新密碼…", UseColumnTextForButtonValue = false };
-                else if (item.Editable && options.ContainsKey(item.Proposed))
-                {
-                    grid.Rows[index].Cells["proposed"] = new DataGridViewComboBoxCell
-                    {
-                        DataSource = options.Where(o => P400AtClient.IsValid(client.Mode, item.Register, P400AtClient.NumericValue(o.Key))).ToList(), DisplayMember = "Value", ValueMember = "Key",
-                        ValueType = typeof(string), Value = item.Proposed,
-                        DisplayStyle = DataGridViewComboBoxDisplayStyle.DropDownButton,
-                        FlatStyle = FlatStyle.Flat
-                    };
-                }
                 else if (!item.Editable)
                     grid.Rows[index].Cells["proposed"].Value = P400SettingInfo.Display(client.Mode, item.Register, item.Proposed);
                 grid.Rows[index].Cells["proposed"].ReadOnly = !item.Editable;
@@ -275,7 +295,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 grid.Rows[index].Cells["default"].ToolTipText = "手冊參考值，不是目前值，也不會自動套用。";
             }
             FitColumns(grid); FitColumns(rightGrid);
-            status.Text = "P400 身分已確認：" + client.Identity + "；模式 S128=" + client.Mode + "。讀取完成，尚在 AT 模式。";
+            status.Text = "工程版｜模組識別：" + client.Identity + "；模式 S128=" + client.Mode + "。讀取完成，設定可直接輸入，尚在 AT 模式。";
             if (client.Unsaved) status.Text += " 有未確認的修改，讀取不代表已永久儲存。";
         }
 
@@ -293,18 +313,18 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     continue;
                 }
                 item.Proposed = Convert.ToString(row.Cells["proposed"].Value).Trim();
-                if (item.Editable && item.Proposed != item.Value)
+                if (item.Editable && !P400AtClient.MatchesReadback(item.Register, item.Proposed, item.Value))
                 {
                     if (!P400AtClient.IsValid(client.Mode, item.Register, P400AtClient.NumericValue(item.Proposed)))
-                        throw new InvalidOperationException("S" + item.Register + " 的新值超出此頁支援範圍。");
+                        throw new InvalidOperationException("S" + item.Register + " 是量測值或尚未成功讀取。");
                     changes.Add(item);
                 }
             }
             if (changes.Count == 0) { status.Text = "沒有修改。"; return; }
             var summary = string.Join("\r\n", changes.Select(p => p.Register == 107 ? "S107：更新密碼（隱藏；僅確認指令接受，不能讀回驗證原文）" : "S" + p.Register + ": " + p.Value + " → " + p.Proposed));
             if (changes.Any(p => new[] {102,110,128,142,153,217}.Contains(p.Register)))
-                summary += "\r\n注意：將改變連線速度、格式、介面或資料處理；配對／連接設備必須相符，可能失聯。S102/S110 在 CONFIG AT 期间不切換，返回 DATA 才使用新值。";
-            if (MessageBox.Show(this, summary + "\r\n將逐項讀回後執行 AT&W。配對端不會同步更改；確認功率符合設備與所在地限制。是否寫入？", "P400 寫入確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                summary += "\r\n連線速度、格式、介面或模式變更會排在最後寫入；若模組立即切換連線，畫面會顯示實際逾時結果。";
+            if (MessageBox.Show(this, summary + "\r\n將逐項讀回後執行 AT&W。配對端不會同步更改。是否寫入？", "P400 寫入確認", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             await client.WriteAndSaveAsync(changes, cancellation.Token);
             await ReadAsync();
             status.Text = changes.Any(p => p.Register == 107) ? "S107 寫入及 AT&W 回覆 OK；密碼無法讀回驗證，需確認配對端通訊。仍在 AT 模式。" : "逐項讀回一致，AT&W 回覆 OK；仍在 AT 模式。可按「返回 DATA 並釋放」。";
@@ -317,7 +337,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             ports.Enabled = baud.Enabled = commandMode.Enabled = refresh.Enabled = !busy && !connected;
             read.Enabled = help.Enabled = frequency.Enabled = !busy && ready;
             write.Enabled = !busy && ready && settings.Count > 0;
-            resume.Enabled = !busy && ready && !client.Unsaved;
+            resume.Enabled = !busy && ready;
             release.Enabled = !busy && connected; cancel.Enabled = busy;
             grid.Enabled = rightGrid.Enabled = !busy;
             fallback.Enabled = !busy && !connected;
@@ -346,7 +366,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         public void Deactivate() { cancellation?.Cancel(); ClosePort(); }
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { cancellation?.Cancel(); ClosePort(false); }
+            if (disposing) { cancellation?.Cancel(); ClosePort(false); referenceOptions.Dispose(); }
             base.Dispose(disposing);
         }
     }

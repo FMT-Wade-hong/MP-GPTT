@@ -35,6 +35,7 @@ namespace MissionPlanner.FMT
             { "gpsvdop", "GPS 垂直精度因子" }, { "gpsvdop2", "第二組 GPS 垂直精度因子" },
             { "gpsstatus", "GPS 定位狀態" }, { "gpsstatus2", "第二組 GPS 定位狀態" },
             { "battery_remaining", "電池剩餘電量" }, { "battery_voltage", "電池電壓" },
+            { "fuel_percent", "油量百分比" },
             { "battery_current", "電池電流" }, { "battery_usedmah", "電池已用容量" },
             { "battery_kmleft", "預估剩餘航程" }, { "battery_wattperkm", "每公里耗電量" },
             { "AOA", "攻角" }, { "crit_AOA", "臨界攻角" }, { "asratio", "空速比" }, { "aspd_error", "空速誤差" },

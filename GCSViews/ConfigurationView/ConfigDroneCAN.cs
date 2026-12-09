@@ -38,9 +38,11 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         public void Activate()
         {
-            timer = new Timer();
-            timer.Interval = 1000;
-            timer.Tick += Timer_Tick;
+            if (timer == null)
+            {
+                timer = new Timer(components) { Interval = 1000 };
+                timer.Tick += Timer_Tick;
+            }
             timer.Start();
 
             cmb_interfacetype.DataSource = Enum.GetValues(typeof(ConnectionTypes));
@@ -87,122 +89,138 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void StartMavlinkCAN(byte bus = 1)
         {
-            BusInUse = bus;
+            if (endMavlinkCAN != null)
+                Disconnect();
+
+            var link = MainV2.comPort;
+            var stream = link.BaseStream;
+            var vehicle = link.MAV;
+            int open = 1;
+            bool IsCurrent() => Volatile.Read(ref open) != 0 && ReferenceEquals(link, MainV2.comPort) &&
+                ReferenceEquals(stream, link.BaseStream) && stream?.IsOpen == true &&
+                ReferenceEquals(vehicle, link.MAV) && !link.logreadmode;
+            bool CanSend() => IsCurrent() && !link.ReadOnly && !link.giveComport;
+
+            FlightData.instance?.FuelCanForwarding?.SetToolActive(true);
             but_filter.Enabled = true;
 
-            Task.Run(() =>
-            {
-                // allows old instance to exit
-                Thread.Sleep(1000);
-                mavlinkCANRun = true;
-                // send every second, timeout is in 5 seconds
-                while (mavlinkCANRun)
-                {
-                    try
-                    {
-                        // setup forwarding on can port 1
-                        var ans = MainV2.comPort.doCommand((byte)MainV2.comPort.sysidcurrent,
-                            (byte)MainV2.comPort.compidcurrent, MAVLink.MAV_CMD.CAN_FORWARD, bus, 0, 0, 0, 0, 0, 0,
-                            false);
-
-                        if (ans == false) // MAVLink.MAV_RESULT.UNSUPPORTED)
-                        {
-                            //return;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                    }
-
-                    if (mavlinkCANRun)
-                        Thread.Sleep(1000);
-                }
-            });
-
             var port = new CommsInjection();
-
-            var can = new DroneCAN.DroneCAN();
-            can.FrameReceived += (frame, payload) =>
+            var senderCan = new DroneCAN.DroneCAN();
+            senderCan.FrameReceived += (frame, payload) =>
             {
-                //https://github.com/dronecan/pydronecan/blob/master/dronecan/driver/mavcan.py#L114
-                //if frame.extended:
-                //  message_id |= 1 << 31
-
-                if (payload.packet_data.Length > 8)
-                    MainV2.comPort.sendPacket(new MAVLink.mavlink_canfd_frame_t(
-                            BitConverter.ToUInt32(frame.packet_data, 0) + (frame.Extended ? 0x80000000 : 0),
-                            (byte)MainV2.comPort.sysidcurrent,
-                            (byte)MainV2.comPort.compidcurrent, (byte)(bus - 1),
-                            (byte)DroneCAN.DroneCAN.dataLengthToDlc(payload.packet_data.Length),
-                            payload.packet_data),
-                        (byte)MainV2.comPort.sysidcurrent,
-                        (byte)MainV2.comPort.compidcurrent);
+                if (!CanSend()) return;
+                uint id = BitConverter.ToUInt32(frame.packet_data, 0) | (frame.Extended ? 0x80000000u : 0);
+                byte length = (byte)payload.packet_data.Length;
+                if (frame.FDCan)
+                    link.sendPacket(new MAVLink.mavlink_canfd_frame_t(id, vehicle.sysid, vehicle.compid,
+                        (byte)(bus - 1), length, payload.packet_data), vehicle.sysid, vehicle.compid);
                 else
-                {
-                    var frame2 = new MAVLink.mavlink_can_frame_t(
-                        BitConverter.ToUInt32(frame.packet_data, 0) + (frame.Extended ? 0x80000000 : 0),
-                        (byte)MainV2.comPort.sysidcurrent,
-                        (byte)MainV2.comPort.compidcurrent, (byte)(bus - 1),
-                        (byte)DroneCAN.DroneCAN.dataLengthToDlc(payload.packet_data.Length),
-                        payload.packet_data);
-                    MainV2.comPort.sendPacket(frame2,
-                        (byte)MainV2.comPort.sysidcurrent,
-                        (byte)MainV2.comPort.compidcurrent);
-                }
+                    link.sendPacket(new MAVLink.mavlink_can_frame_t(id, vehicle.sysid, vehicle.compid,
+                        (byte)(bus - 1), length, payload.packet_data), vehicle.sysid, vehicle.compid);
             };
-
-            port.ReadBufferUpdate += (o, i) => { };
             port.WriteCallback += (o, bytes) =>
             {
-                var lines = ASCIIEncoding.ASCII.GetString(bytes.ToArray())
-                    .Split(new[] { '\r' }, StringSplitOptions.RemoveEmptyEntries);
-
-                foreach (var line in lines)
-                {
-                    can.ReadMessageSLCAN(line);
-
-                }
-
+                foreach (var line in Encoding.ASCII.GetString(bytes.ToArray()).Split(new[] { '\r' }, StringSplitOptions.RemoveEmptyEntries))
+                    senderCan.ReadMessageSLCAN(line);
             };
 
-            // mavlink to slcan
-            MainV2.comPort.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.CAN_FRAME, (m) =>
+            bool OnFrame(MAVLink.MAVLinkMessage message)
             {
-                if (m.msgid == (uint)MAVLink.MAVLINK_MSG_ID.CAN_FRAME)
+                if (!IsCurrent()) return true;
+                bool fd = message.msgid == (uint)MAVLink.MAVLINK_MSG_ID.CANFD_FRAME;
+                byte frameBus, length;
+                uint id;
+                byte[] data;
+                if (fd)
                 {
-                    var canfd = false;
-                    var pkt = (MAVLink.mavlink_can_frame_t)m.data;
-                    var cf = new CANFrame(BitConverter.GetBytes(pkt.id));
-                    var length = pkt.len;
-                    var payload = new CANPayload(pkt.data);
-
-                    var ans2 = String.Format("{0}{1}{2}{3}\r", canfd ? 'B' : 'T', cf.ToHex(), length.ToString("X")
-                        , payload.ToHex(DroneCAN.DroneCAN.dlcToDataLength(length)));
-
-                    port.AppendBuffer(ASCIIEncoding.ASCII.GetBytes(ans2));
+                    var frame = message.ToStructure<MAVLink.mavlink_canfd_frame_t>();
+                    frameBus = frame.bus;
+                    length = frame.len;
+                    id = frame.id;
+                    data = frame.data;
                 }
-                else if (m.msgid == (uint)MAVLink.MAVLINK_MSG_ID.CANFD_FRAME)
+                else
                 {
-                    var canfd = true;
-                    var pkt = (MAVLink.mavlink_canfd_frame_t)m.data;
-                    var cf = new CANFrame(BitConverter.GetBytes(pkt.id));
-                    var length = pkt.len;
-                    var payload = new CANPayload(pkt.data);
-
-                    var ans2 = String.Format("{0}{1}{2}{3}\r", canfd ? 'B' : 'T', cf.ToHex(), length.ToString("X")
-                        , payload.ToHex(DroneCAN.DroneCAN.dlcToDataLength(length)));
-
-                    port.AppendBuffer(ASCIIEncoding.ASCII.GetBytes(ans2));
+                    var frame = message.ToStructure<MAVLink.mavlink_can_frame_t>();
+                    frameBus = frame.bus;
+                    length = frame.len;
+                    id = frame.id;
+                    data = frame.data;
                 }
-
+                if (frameBus + 1 != bus || length > data.Length) return true;
+                var frameId = new CANFrame(BitConverter.GetBytes(id & 0x1fffffffu));
+                string line = (fd ? "D" : "T") + frameId.ToHex() + dataLengthToDlc(length).ToString("X") +
+                    BitConverter.ToString(data, 0, length).Replace("-", "") + "\r";
+                port.AppendBuffer(Encoding.ASCII.GetBytes(line));
                 return true;
-            }, (byte)MainV2.comPort.sysidcurrent, (byte)MainV2.comPort.compidcurrent, true);
+            }
 
-            SetupSLCanPort(port);
+            int classic = link.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.CAN_FRAME, OnFrame, vehicle.sysid, vehicle.compid);
+            int fdFrames = link.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.CANFD_FRAME, OnFrame, vehicle.sysid, vehicle.compid);
+            var keepalive = new Timer { Interval = 1000 };
+            void Forward(byte requestedBus)
+            {
+                if (CanSend())
+                    link.sendPacket(FMT.FmtFuelCanForwarding.CreateForward(vehicle.sysid, vehicle.compid, requestedBus),
+                        vehicle.sysid, vehicle.compid);
+            }
+            keepalive.Tick += (s, e) =>
+            {
+                try
+                {
+                    if (!IsCurrent()) Disconnect();
+                    else Forward(bus);
+                }
+                catch (Exception ex)
+                {
+                    log4net.LogManager.GetLogger(typeof(ConfigDroneCAN)).Warn("Lost CAN forwarding connection", ex);
+                    Disconnect();
+                }
+            };
+            updateMavlinkFilter = (ids, numIds) =>
+            {
+                try
+                {
+                    if (CanSend())
+                        link.sendPacket(new MAVLink.mavlink_can_filter_modify_t(ids, vehicle.sysid, vehicle.compid, bus,
+                            (byte)MAVLink.CAN_FILTER_OP.CAN_FILTER_REPLACE, numIds), vehicle.sysid, vehicle.compid);
+                }
+                catch (Exception ex)
+                {
+                    log4net.LogManager.GetLogger(typeof(ConfigDroneCAN)).Warn("Unable to set DroneCAN filter", ex);
+                }
+            };
+            endMavlinkCAN = () =>
+            {
+                keepalive.Dispose();
+                try { Forward(0); }
+                catch (Exception ex) { log4net.LogManager.GetLogger(typeof(ConfigDroneCAN)).Warn("Could not stop CAN forwarding", ex); }
+                finally
+                {
+                    Interlocked.Exchange(ref open, 0);
+                    link.UnSubscribeToPacketType(classic);
+                    link.UnSubscribeToPacketType(fdFrames);
+                    port.Dispose();
+                }
+            };
+
+            try
+            {
+                Forward(bus);
+                keepalive.Start();
+                if (!SetupSLCanPort(port))
+                    Disconnect();
+            }
+            catch (Exception ex)
+            {
+                Disconnect();
+                CustomMessageBox.Show(ex.Message, "DroneCAN");
+            }
         }
 
         public void startslcan(byte canport)
         {
+            if (endMavlinkCAN != null) Disconnect();
             but_filter.Enabled = false;
 
             try
@@ -264,7 +282,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         }
 
-        private void SetupSLCanPort(ICommsSerial port)
+        private bool SetupSLCanPort(ICommsSerial port)
         {
             //check if we started from within mavlink - if not get settings from menu and create port
             if (port == null || !port.IsOpen)
@@ -336,7 +354,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 catch (Exception)
                 {
                     CustomMessageBox.Show(Strings.CheckPortSettingsOr);
-                    return;
+                    return false;
                 }
             }
 
@@ -344,9 +362,10 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 can.LogFile = Settings.Instance.LogDir + Path.DirectorySeparatorChar +
                               DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss") + ".can";
 
+            var sessionCan = can;
             var prd = new ProgressReporterDialogue();
             prd.UpdateProgressAndStatus(-1, "Trying to connect");
-            prd.DoWork += sender => can.StartSLCAN(port.BaseStream);
+            prd.DoWork += sender => sessionCan.StartSLCAN(port.BaseStream);
             prd.btnCancel.Click += (sender, args) =>
             {
                 prd.doWorkArgs.CancelAcknowledged = true;
@@ -354,8 +373,11 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             };
             prd.RunBackgroundOperationAsync();
 
-            if (prd.doWorkArgs.CancelRequested || prd.doWorkArgs.ErrorMessage != null)
-                return;
+            if (!ReferenceEquals(can, sessionCan) || prd.doWorkArgs.CancelRequested || prd.doWorkArgs.ErrorMessage != null)
+            {
+                sessionCan.Stop(false);
+                return false;
+            }
 
             can.SetupFileServer();
 
@@ -473,14 +495,16 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     });
                 }
             };
+            return true;
         }
 
         DroneCAN.DroneCAN can = new DroneCAN.DroneCAN();
         private bool _updatePending;
         private Timer timer;
         private TcpListener listener;
-        private bool mavlinkCANRun;
-        private byte BusInUse;
+        private volatile bool mavlinkCANRun;
+        private Action endMavlinkCAN;
+        private Action<ushort[], byte> updateMavlinkFilter;
         private bool isConnected = false;
 
         private void myDataGridView1_CellClick(object sender, DataGridViewCellEventArgs e)
@@ -687,6 +711,14 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         public void Disconnect()
         {
             mavlinkCANRun = false;
+            if (endMavlinkCAN != null)
+            {
+                var release = endMavlinkCAN;
+                endMavlinkCAN = null;
+                updateMavlinkFilter = null;
+                try { release(); }
+                finally { FlightData.instance?.FuelCanForwarding?.SetToolActive(false); }
+            }
             try
             {
                 if (listener != null)
@@ -922,26 +954,11 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
             paneltop.Controls.Add(panel);
 
+            var applyFilter = updateMavlinkFilter;
             var cball = new CheckBox() { Text = "ALL", Width = 320 };
             cball.CheckedChanged += (s, e2) =>
             {
-                // update custom
-                MAVLink.mavlink_can_filter_modify_t filter2 = new MAVLink.mavlink_can_filter_modify_t(
-                    defaultfilter.ToArray().MakeSize(16), (byte)MainV2.comPort.sysidcurrent,
-                    (byte)MainV2.comPort.compidcurrent, BusInUse, (byte)MAVLink.CAN_FILTER_OP.CAN_FILTER_REPLACE, 0);
-
-                if (mavlinkCANRun)
-                {
-                    try
-                    {
-                        MainV2.comPort.sendPacket(filter2, (byte)MainV2.comPort.sysidcurrent,
-                            (byte)MainV2.comPort.compidcurrent);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine(ex.ToString());
-                    }
-                }
+                applyFilter?.Invoke(defaultfilter.ToArray().MakeSize(16), 0);
             };
             panel.Controls.Add(cball);
 
@@ -961,24 +978,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                         defaultfilter.Remove(a.msgid);
                     }
 
-                    // update custom
-                    MAVLink.mavlink_can_filter_modify_t filter2 = new MAVLink.mavlink_can_filter_modify_t(
-                        defaultfilter.ToArray().MakeSize(16), (byte)MainV2.comPort.sysidcurrent,
-                        (byte)MainV2.comPort.compidcurrent, BusInUse, (byte)MAVLink.CAN_FILTER_OP.CAN_FILTER_REPLACE,
-                        (byte)defaultfilter.Count());
-
-                    if (mavlinkCANRun)
-                    {
-                        try
-                        {
-                            MainV2.comPort.sendPacket(filter2, (byte)MainV2.comPort.sysidcurrent,
-                                (byte)MainV2.comPort.compidcurrent);
-                        }
-                        catch (Exception ex)
-                        {
-                            Console.WriteLine(ex.ToString());
-                        }
-                    }
+                    applyFilter?.Invoke(defaultfilter.ToArray().MakeSize(16), (byte)defaultfilter.Count);
                 };
                 return cb;
             }).ToArray());
@@ -1514,7 +1514,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 CustomMessageBox.Show("No network interfaces found");
                 return;
             }
-            BusInUse = bus;
+            if (endMavlinkCAN != null) Disconnect();
             but_filter.Enabled = false;
 
             var p = inter.GetIPProperties().GetIPv4Properties();

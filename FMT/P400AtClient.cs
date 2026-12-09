@@ -83,8 +83,7 @@ namespace MissionPlanner.FMT
             }
             await ExchangeAsync("AT", token).ConfigureAwait(false);
             Identity = await ExchangeAsync("ATI1", token).ConfigureAwait(false);
-            if (!Regex.IsMatch(Identity, @"\bP400\b", RegexOptions.IgnoreCase))
-                throw new InvalidOperationException("產品識別不是 P400，禁止寫入。回覆：" + Identity);
+            // Engineering edition: display the identity; the device decides which S commands it supports.
             Ready = true;
         }
 
@@ -141,10 +140,6 @@ namespace MissionPlanner.FMT
             EnsureReady();
             if (table != 0 && table != 1) throw new ArgumentOutOfRangeException(nameof(table));
             plan.ValidateForRadio(); original.ValidateForRadio();
-            if (Unsaved) throw new InvalidOperationException("已有未確認修改，請先處理後再寫頻率表。");
-            if (NumericValue(await ExchangeAsync("ATS128?", token).ConfigureAwait(false)) != 2 ||
-                NumericValue(await ExchangeAsync("ATS238?", token).ConfigureAwait(false)) != 1)
-                throw new InvalidOperationException("僅支援 S128=2、S238=1 的 400 MHz 跳頻表；不修改模式。");
             var current = P400FrequencyPlan.Parse(await ReadFrequencyTableAsync(table, token).ConfigureAwait(false));
             if (!current.Frequencies.SequenceEqual(original.Frequencies)) throw new InvalidOperationException("頻率表已改變，請重新讀取及確認。");
             token.ThrowIfCancellationRequested(); checkAccess();
@@ -172,14 +167,14 @@ namespace MissionPlanner.FMT
         {
             long value;
             if (!long.TryParse(payload.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
-                throw new FormatException("模組回覆不是單一整數，保留原文並禁止編輯：" + payload);
+                throw new FormatException("請使用單一整數代碼，不可含 AT 指令或其他文字：" + payload);
             return value;
         }
 
         public async Task<List<P400Setting>> ReadSettingsAsync(CancellationToken token)
         {
             EnsureReady();
-            Mode = (int)NumericValue(await ExchangeAsync("ATS128?", token).ConfigureAwait(false));
+            Mode = -1; // A missing/extended mode reply must not prevent the other settings from loading.
             var settings = new List<P400Setting>();
             for (int i = 0; i < Registers.Length; i++)
             {
@@ -188,9 +183,12 @@ namespace MissionPlanner.FMT
                 {
                     item.Value = await ExchangeAsync("ATS" + item.Register + "?", token).ConfigureAwait(false);
                     item.Proposed = item.Value;
+                    long reportedMode;
+                    if (item.Register == 128 && long.TryParse(item.Value.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out reportedMode)
+                        && reportedMode >= int.MinValue && reportedMode <= int.MaxValue) Mode = (int)reportedMode;
                     if (item.Register == 107)
                     {
-                        item.Value = "****"; item.Proposed = ""; item.Editable = Mode >= 0 && Mode <= 2;
+                        item.Value = "****"; item.Proposed = ""; item.Editable = true;
                         item.Note = "輸入新密碼才更新；讀回遮蔽，無法驗證原文。";
                         settings.Add(item); continue;
                     }
@@ -200,10 +198,11 @@ namespace MissionPlanner.FMT
                         settings.Add(item);
                         continue;
                     }
-                    var value = NumericValue(item.Value);
-                    item.Editable = IsValid(Mode, item.Register, value);
-                    item.Proposed = item.Value;
-                    item.Note = item.Editable ? "請選取後查閱模組參數說明；輸入代碼／整數" : "唯讀／目前模式或值尚未支援";
+                    item.Editable = true;
+                    item.Note = "工程版：可直接輸入整數代碼，模式與手冊範圍不限制寫入；由模組回覆與讀回確認。";
+                    long value;
+                    if (TryReadInteger(item.Register, item.Value, out value))
+                        item.Proposed = value.ToString(CultureInfo.InvariantCulture);
                 }
                 catch (InvalidOperationException ex) { item.Note = ex.Message; }
                 catch (FormatException ex) { item.Note = ex.Message; }
@@ -214,71 +213,49 @@ namespace MissionPlanner.FMT
 
         public static bool IsValid(int mode, int register, long value)
         {
-            if (mode < 0 || mode > 2) return false;
-            bool fh = mode != 0;
-            switch (register)
+            // Mode/ranges belong to device firmware, not a client-side safety allowlist.
+            // RSSI registers are measurements; S107 has its own text command encoding.
+            return Registers.Contains(register) && register != 107 && register != 123 && register != 124;
+        }
+
+        public static bool TryReadInteger(int register, string payload, out long value)
+        {
+            if (long.TryParse((payload ?? "").Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return true;
+            // Channel readbacks can include their frequency, e.g. S131: 1-000.000000.
+            if (register == 131 || register == 132)
             {
-                case 102: return value >= 0 && value <= 14;
-                case 110: return value >= 1 && value <= 10;
-                case 116: return value >= 0 && value <= 254;
-                case 125: return !fh && value >= 0 && value <= 2;
-                case 128: return value >= 0 && value <= 2;
-                case 131: case 132: return !fh && value >= 0 && value <= 63;
-                case 142: return value >= 0 && value <= 3;
-                case 150: return fh && value >= 0 && value <= 2;
-                case 151: return fh && value >= 100 && value <= 65000;
-                case 153: return fh && (value == 0 || value == 1);
-                case 213: return fh && value >= 0 && value <= 254;
-                case 217: return fh && value >= 0 && value <= 2;
-                case 101: return value >= 0 && value <= (fh ? 2 : 3);
-                case 103: return fh ? new long[] { 0,1,2,3,4,5,6,8 }.Contains(value) : value >= 0 && value <= 8;
-                case 104: return fh && value >= 0 && value <= 4000000000L;
-                case 105: return value >= 1 && value <= (fh ? 65534 : 255);
-                // Conservative base-model range; factory-enabled higher power stays read-only.
-                case 108: return value >= 20 && value <= 30;
-                case 113: return value >= 0 && value <= 254;
-                case 133: return fh && new long[] { 0,1,2,4 }.Contains(value);
-                case 140: return fh && value >= 1 && value <= 65535;
-                case 141: return value == 0 || value == 1;
-                case 158: return fh ? new long[] { 0,1,2,3,5,6,7 }.Contains(value) : value == 0 || value == 1;
-                default: return false;
+                var match = Regex.Match(payload ?? "", @"\A\s*(\d+)\s*-\s*\d+(?:\.\d+)?\s*\z");
+                if (match.Success) return long.TryParse(match.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out value);
             }
+            return false;
+        }
+
+        public static bool MatchesReadback(int register, string first, string second)
+        {
+            long a, b;
+            if (TryReadInteger(register, first, out a) && TryReadInteger(register, second, out b)) return a == b;
+            return string.Equals((first ?? "").Trim(), (second ?? "").Trim(), StringComparison.Ordinal);
         }
 
         public async Task WriteAndSaveAsync(List<P400Setting> changes, CancellationToken token)
         {
             EnsureReady();
             if (changes.Count == 0) throw new InvalidOperationException("沒有修改項目。");
-            if (changes.Any(s => s.Register == 102 || s.Register == 110) && !ForcedCommandMode)
-                throw new InvalidOperationException("修改 S102/S110 請先釋放連線，用 CONFIG 強制進入 9600/8N1 AT 模式後重新讀取。");
-            if (changes.Any(s => s.Register == 128 || s.Register == 142) && changes.Count != 1)
-                throw new InvalidOperationException("S128 工作模式及 S142 實體介面須單獨寫入，再重新讀取設定；不可與其他項目同批修改。");
-            var mode = (int)NumericValue(await ExchangeAsync("ATS128?", token).ConfigureAwait(false));
-            if (mode != Mode) throw new InvalidOperationException("模組模式已改變，請重新讀取。");
             // Validate every change and its original value BEFORE any write.
             foreach (var item in changes)
             {
                 if (item.Register == 107)
                 {
-                    if (!item.Editable || mode < 0 || mode > 2) throw new InvalidOperationException("S107 目前不可修改。");
+                    if (!item.Editable) throw new InvalidOperationException("S107 尚未成功讀取。");
                     ValidatePassword(item.Proposed); continue;
                 }
-                if (!item.Editable || !IsValid(mode, item.Register, NumericValue(item.Proposed)))
-                    throw new InvalidOperationException("S" + item.Register + " 不允許此值。");
-                var current = NumericValue(await ExchangeAsync("ATS" + item.Register + "?", token).ConfigureAwait(false));
-                if (current != NumericValue(item.Value)) throw new InvalidOperationException("參數已變動，請重新讀取。");
+                if (!item.Editable || !IsValid(Mode, item.Register, NumericValue(item.Proposed)))
+                    throw new InvalidOperationException("S" + item.Register + " 是量測值或尚未成功讀取。");
+                var current = await ExchangeAsync("ATS" + item.Register + "?", token).ConfigureAwait(false);
+                if (!MatchesReadback(item.Register, current, item.Value)) throw new InvalidOperationException("參數已變動，請重新讀取。");
             }
-            var roleChange = changes.FirstOrDefault(s => s.Register == 101);
-            var addressChange = changes.FirstOrDefault(s => s.Register == 105);
-            var role = roleChange != null ? NumericValue(roleChange.Proposed) : NumericValue(await ExchangeAsync("ATS101?", token).ConfigureAwait(false));
-            var address = addressChange != null ? NumericValue(addressChange.Proposed) : NumericValue(await ExchangeAsync("ATS105?", token).ConfigureAwait(false));
-            if (mode != 0 && role == 0 && address != 1) throw new InvalidOperationException("FH 主站地址必須為 1。");
-            var sync = changes.FirstOrDefault(s => s.Register == 150);
-            var topologyChange = changes.FirstOrDefault(s => s.Register == 133);
-            if (sync != null && NumericValue(sync.Proposed) == 1 &&
-                (topologyChange != null ? NumericValue(topologyChange.Proposed) : NumericValue(await ExchangeAsync("ATS133?", token).ConfigureAwait(false))) != 1)
-                throw new InvalidOperationException("S150=1 僅適用點對點 S133=1。");
-            foreach (var item in changes)
+            // Send settings that can change the command connection last, without blocking a mixed batch.
+            foreach (var item in changes.OrderBy(s => new[] {102, 110, 128, 142}.Contains(s.Register) ? 1 : 0))
             {
                 Unsaved = true; // Even an uncertain write must be treated as potentially applied.
                 if (item.Register == 107)
@@ -288,8 +265,9 @@ namespace MissionPlanner.FMT
                 }
                 var value = NumericValue(item.Proposed);
                 await ExchangeAsync("ATS" + item.Register + "=" + value.ToString(CultureInfo.InvariantCulture), token).ConfigureAwait(false);
-                var readback = NumericValue(await ExchangeAsync("ATS" + item.Register + "?", token).ConfigureAwait(false));
-                if (readback != value) throw new IOException("S" + item.Register + " 讀回不符，未執行永久儲存。");
+                var readback = await ExchangeAsync("ATS" + item.Register + "?", token).ConfigureAwait(false);
+                if (!MatchesReadback(item.Register, readback, value.ToString(CultureInfo.InvariantCulture)))
+                    throw new IOException("S" + item.Register + " 讀回不符（要求 " + value + "，讀回 " + readback + "），未執行永久儲存。");
             }
             await ExchangeAsync("AT&W", token).ConfigureAwait(false);
             Unsaved = false;
@@ -297,14 +275,13 @@ namespace MissionPlanner.FMT
 
         public static void ValidatePassword(string value)
         {
-            if (string.IsNullOrEmpty(value) || value.Length > 16 || !Regex.IsMatch(value, @"\A[A-Za-z0-9_.-]+\z"))
-                throw new FormatException("S107 請輸入 1–16 個英數字、底線、句點或連字號；不接受遮蔽值、空白或控制字元。");
+            if (string.IsNullOrEmpty(value) || !Regex.IsMatch(value, @"\A[\x20-\x7E]+\z") || value.Contains(";"))
+                throw new FormatException("S107 請輸入單行 ASCII 文字；不可含換行、控制字元或 AT 命令分隔符號（;）。");
         }
 
         public async Task ReturnToDataAsync(CancellationToken token)
         {
             EnsureReady();
-            if (Unsaved) throw new InvalidOperationException("有未確認的修改；請重新讀取處理，不可直接返回 DATA。");
             checkAccess(); token.ThrowIfCancellationRequested();
             transport.Write("ATA\r");
             Ready = false; // ATA may return CONNECT or enter streaming mode, not necessarily OK.

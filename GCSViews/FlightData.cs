@@ -66,6 +66,7 @@ namespace MissionPlanner.GCSViews
         private GeoCoordinateWatcher fmtGroundStationWatcher;
         private DateTime fmtLastGroundStationMarkerRefresh = DateTime.MinValue;
         private readonly FmtFlightModeBar fmtFlightModeBar;
+        internal readonly FmtFuelCanForwarding FuelCanForwarding;
         private readonly FmtAutoMissionPanel fmtAutoMissionPanel;
         private readonly CheckBox chkFmtAirspace;
         private readonly CheckBox chkFmt3DMap;
@@ -289,6 +290,7 @@ namespace MissionPlanner.GCSViews
                 contextMenuStripactionstab,
                 contextMenuStripQuickView,
                 contextMenuStripMap);
+            FuelCanForwarding = new FmtFuelCanForwarding(contextMenuStripHud);
 
             chkFmtAirspace = new CheckBox
             {
@@ -597,6 +599,7 @@ namespace MissionPlanner.GCSViews
         public void Activate()
         {
             log.Info("Activate Called");
+            FuelCanForwarding.Activate();
 
             OnResize(EventArgs.Empty);
 
@@ -828,6 +831,7 @@ namespace MissionPlanner.GCSViews
 
         public void Deactivate()
         {
+            FuelCanForwarding.Stop();
             if (MainV2.MONO)
             {
                 hud1.Dock = DockStyle.None;
@@ -1007,6 +1011,7 @@ namespace MissionPlanner.GCSViews
 
             if (disposing)
             {
+                FuelCanForwarding?.Dispose();
                 var surfaceWindow = fmtSurfaceAngleWindow;
                 fmtSurfaceAngleWindow = null;
                 surfaceWindow?.Dispose();

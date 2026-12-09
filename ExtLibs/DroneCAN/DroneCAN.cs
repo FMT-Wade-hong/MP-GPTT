@@ -1434,7 +1434,7 @@ namespace DroneCAN
 
             var msgtype = DroneCAN.MSG_INFO.First(a => a.Item1 == msg.GetType());
 
-            CANFrame cf = new CANFrame(new byte[4]);
+            CANFrame cf = new CANFrame(new byte[4], true, canfd);
             cf.SourceNode = SourceNode;
             cf.Priority = priority;
 
@@ -1455,6 +1455,17 @@ namespace DroneCAN
             var ans = new List<(CANFrame cf, CANPayload payload)>();
 
             var payloaddata = state.ToBytes();
+
+            if (canfd)
+            {
+                // The last byte on the wire is the transfer tail. Pad its data before
+                // computing the multi-frame transfer CRC, as required by libcanard.
+                int lastDataBytes = payloaddata.Length <= 63 ? payloaddata.Length : (payloaddata.Length + 2) % 63;
+                int frameBytes = dlcToDataLength(dataLengthToDlc(lastDataBytes + 1));
+                int padding = frameBytes - lastDataBytes - 1;
+                if (padding > 0)
+                    Array.Resize(ref payloaddata, payloaddata.Length + padding);
+            }
 
             // not canfd and > 7      or     canfd and > 63
             if ((payloaddata.Length > 7 && !canfd) || (canfd && payloaddata.Length > 63))
@@ -1806,10 +1817,12 @@ velocity_covariance: [1.8525, 0.0000, 0.0000, 0.0000, 1.8525, 0.0000, 0.0000, 0.
             else if (line[0] == 'B') // 29 bit data frame
             {
                 id_len = 8;
+                fdcan = true;
             }
             else if (line[0] == 'b') // 11 bit data frame
             {
                 id_len = 3;
+                fdcan = true;
             }
             else if (line[0] == 'N')
             {

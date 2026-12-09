@@ -10,7 +10,8 @@ namespace MissionPlanner.FMT
         public static Dictionary<string, string> Options(int mode, int register)
         {
             var result = new Dictionary<string, string>();
-            if (mode < 0 || mode > 2) return result;
+            // Shared serial/power labels remain optional references for newer modes.
+            if ((mode < 0 || mode > 2) && register != 102 && register != 110 && register != 108) return result;
             bool fh = mode != 0;
             string[] labels = null;
             switch (register)
@@ -30,7 +31,7 @@ namespace MissionPlanner.FMT
                 case 108:
                     int[] mw = { 100,125,160,200,250,320,400,500,630,800,1000 };
                     for (int i = 0; i < mw.Length; i++) result.Add((20+i).ToString(), (20+i) + " dBm — " + mw[i] + " mW");
-                    result.Add("33", "33 dBm — 2 W（原廠選配，本頁唯讀）");
+                    result.Add("33", "33 dBm — 2 W（由模組判定支援）");
                     break;
                 case 110:
                     string[] formats = { "8N1", "8N2", "8E1", "8O1", "7N1", "7N2", "7E1", "7O1", "7E2", "7O2" };
@@ -65,6 +66,7 @@ namespace MissionPlanner.FMT
 
         public static string ManualDefault(int mode, int register)
         {
+            if ((mode < 0 || mode > 2) && register != 123 && register != 124) return "未核實（可直接輸入）";
             // Do not infer defaults from current values or factory-example screenshots.
             switch (register)
             {
@@ -95,7 +97,7 @@ namespace MissionPlanner.FMT
                 case 101: case 102: case 103: return "P400 v1.33 p.105 / p.126";
                 case 104: case 105: case 107: case 108: return "P400 v1.33 p.106 / p.126";
                 case 110: return "P400 v1.33 p.107 / p.126";
-                case 113: return "P400 v1.33 p.108 / p.126（範圍記載不一致，本頁採 0–254）";
+                case 113: return "P400 v1.33 p.108 / p.126（範圍記載不一致，僅供參考）";
                 case 116: return "P400 v1.33 p.109";
                 case 123: case 124: case 125: case 128: return "P400 v1.33 p.110";
                 case 131: case 132: case 133: return "P400 v1.33 p.111";
@@ -113,39 +115,41 @@ namespace MissionPlanner.FMT
             var options = Options(mode, register);
             return Description(mode, register) + "\r\n手冊預設：" + ManualDefault(mode, register)
                 + (options.Count == 0 ? "" : "\r\n手冊選項：" + string.Join("；", options.Values))
-                + "\r\n依據：" + Source(register) + "。預設僅供參考，不會套用；以目前韌體支援及實際讀回為準。";
+                + "\r\n依據：" + Source(register) + "。工程版不以手冊範圍限制輸入；由模組回覆與實際讀回確認。";
         }
 
         public static string Description(int mode, int register)
         {
+            if ((mode < 0 || mode > 2) && register != 123 && register != 124)
+                return "工程版 S" + register + "；目前模式 S128=" + mode + "，可直接輸入原始值。舊手冊未核實此模式，參考選項不限制輸入。";
             bool fh = mode != 0;
             switch (register)
             {
-                case 128: return "選擇模組 NB／FH 工作模式；須單獨寫入後重新讀取。400 MHz FH 須原廠選配支援，切換不會自動建立有效頻率表。";
+                case 128: return "模組工作模式代碼；工程版允許直接輸入新模式，由模組判定支援。切換不會自動建立頻率表。";
                 case 101: return "決定主站／中繼／從站角色；FH 網路主站地址 S105 必須為 1。NB 角色依協定而異。";
-                case 102: return "DATA 埠鮑率，代碼 0–14。修改須用 CONFIG 強制 9600/8N1 進入 AT；返回 DATA 後使用新速度，電腦及飛控端須同步設定。";
+                case 102: return "DATA 埠鮑率；手冊代碼 0–14 僅供參考。可在現有 AT 連線寫入；CONFIG 通常為 9600/8N1，連接端需配合模組採用的新速度。";
                 case 103: return "無線傳輸速率；同網路必須一致，較高速率通常降低接收靈敏度。NB 另受頻寬／調變限制。";
-                case 104: return fh ? "網路識別 ID，範圍 0–4000000000；同網路各模組須一致。" : "網路 ID：FH 模式專用；NB 本頁唯讀。";
+                case 104: return "網路識別 ID；手冊 FH 範圍 0–4000000000 僅供參考。工程版可直接輸入，由模組判定支援。";
                 case 105: return fh ? "本機唯一地址 1–65534；主站固定為 1，避免各站重複。" : "NB 本機地址 1–255；適用性依 Transparent／Pacific Crest 協定。";
-                case 108: return "天線端發射功率；本頁僅開放 20–30 dBm。請依設備、天線及所在地規範設定，不自動開放原廠高功率選項。";
-                case 110: return "DATA 埠資料位元／同位檢查／停止位元，代碼 1–10。修改須用 CONFIG 強制 9600/8N1 進入 AT；返回 DATA 後採用新格式，連接端須相符。";
+                case 108: return "天線端發射功率 dBm；手冊數值僅供參考，工程版不限制功率數值，由模組接受或拒絕。";
+                case 110: return "DATA 埠資料位元／同位檢查／停止位元；手冊代碼 1–10 僅供參考。可在現有 AT 連線寫入，連接端需配合模組採用的新格式。";
                 case 113: return "封包額外重傳次數 0–254（不含初次傳送）；增加可改善可靠性，但占用頻寬並提高延遲。";
                 case 116: return "字元逾時：以 1/4 字元時間為單位；10 代表 2.5 字元時間。與 S111/S112 決定送出時機。採手冊數值框 0–254（內文 0–255 記載不同）。";
                 case 123: return "來自主站／中繼的上行平均 RSSI（前 8 次跳頻），手冊範圍 −110 至 −55 dBm。NB 無新訊號約 10 秒後回覆 N/A；狀態值不是設定值。";
                 case 124: return "FH 來自從站／中繼的下行平均 RSSI（前 8 次跳頻），手冊範圍 −110 至 −55 dBm。NB 不適用；無訊號可能回覆 N/A。";
-                case 142: return "RS-232／RS-485 實體介面；須單獨寫入且接線與硬體支援相符。可能立即失聯；逾時停止，不自動重送或宣稱已保存。";
+                case 142: return "RS-232／RS-485 實體介面；允許同批修改，連線相關參數排在最後。若模組立即切換介面導致逾時，會顯示實際結果。";
                 case 150: return "FH 主站同步方式：0 一般；1 快速同步等 ACK（僅 PP，配合 S152）；2 快速同步直到 S151 逾時。";
                 case 151: return "FH 主站快速同步逾時，100–65000 ms；只在 S150=2 時有效。";
                 case 153: return "地址標記：0 關閉；1 在資料前附加 4 bytes 來源地址，可能影響 MAVLink 解析。";
-                case 107: return "通訊密碼／Static Mask：最多 16 字元，通訊雙方需相符。NB 用於 Pacific Crest，非 AES Key。點選新值欄輸入，畫面不顯示密碼；留空不修改。此頁接受英數字、底線、句點、連字號。**** 是遮蔽回覆，不能驗證密碼原文；寫入只確認指令與保存回覆，仍須確認配對通訊。";
+                case 107: return "通訊密碼／Static Mask；點選新值欄輸入單行 ASCII，長度由模組判定；留空不修改。讀回遮蔽無法驗證原文，僅確認指令及保存回覆。";
                 case 213: return "FH 中繼器由子節點往父節點的上行封包重試限制，0–254；不同於一般重傳 S113。";
                 case 217: return "FH 串列協定：0 透明傳輸；1 MODBUS RTU；2 DF1 全雙工／地址過濾。一般 MAVLink 使用透明傳輸，改變協定可能無法解析。";
-                case 154: return "模組畫面稱 Multimaster Mode。P400 v1.33 手冊未列 S154 的定義、選項或預設值；不套用其他機型說明。請用選取參數說明查詢目前韌體，維持唯讀。";
+                case 154: return "Multimaster Mode；舊手冊未定義選項及預設值，工程版可直接輸入並查詢目前韌體的參數說明。";
                 case 125: return fh ? "NB 占用頻寬：FH 模式不適用。" : "NB 占用頻寬：6.25／12.5／25 kHz。不得超過經銷商表限制，須符合速率與調變組合。";
-                case 131: return "NB 主發射頻道，0–63，須選已配置且允許 TX 的頻道，不是 MHz。未知複合回覆保留原文並唯讀。";
-                case 132: return "NB 主接收頻道，0–63，須選已配置且允許 RX 的頻道，不是 MHz。未知複合回覆保留原文並唯讀。";
-                case 133: return fh ? "FH 網路拓樸；同網路須一致，3 為保留值不可選。" : "FH 網路拓樸：NB 不適用，本頁唯讀。";
-                case 140: return fh ? "資料最終目的地址 1–65535；65535 為廣播。PP／PMP 從站通常指向主站 1。" : "目的地址：FH 專用，NB 本頁唯讀。";
+                case 131: return "主發射頻道代碼；手冊 NB 0–63 僅供參考。含頻率的複合回覆保留原文，新值輸入頻道整數。";
+                case 132: return "主接收頻道代碼；手冊 NB 0–63 僅供參考。含頻率的複合回覆保留原文，新值輸入頻道整數。";
+                case 133: return "網路拓樸；工程版允許輸入手冊選單之外的代碼，由模組判定支援。";
+                case 140: return "資料目的地址；手冊 FH 1–65535（65535 廣播）僅供參考，由模組判定支援。";
                 case 141: return fh ? "告知 FH 主站網路是否有中繼器；使用中繼會降低有效吞吐量。" : "NB 有中繼時啟用相關 CSMA 機制；各模組須一致。";
                 case 158: return "前向錯誤更正 FEC；增加抗干擾能力但占用頻寬。NB 僅適用部分協定，選項與 FH 不同。";
                 default: return "請查閱模組參數說明。";

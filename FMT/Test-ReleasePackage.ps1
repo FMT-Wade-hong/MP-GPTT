@@ -27,7 +27,7 @@ try {
         if($name -match '(?i)/(github-audit-[^/]+|stability-lifecycle-[^/]+|mission-clear-test-data|parameter-download-test-data)/|/authkeys\.xml$') {
             throw "Regression settings or signing keys in package: $name"
         }
-        if($name -match '(?i)H420-source-full|FlightLogViewer|Harness\.exe|crash-test-|/Diagnostics/|/mode-scale-|/screen-\d|/screen-size-|preview\.png$|\.(pfx|p12|key|tlog|rlog|dmp|log|pdb)$|/(config\.xml|settings\.json|password\.bin|\.env)$') {
+        if($name -match '(?i)H420-source-full|FlightLogViewer|Harness\.exe|crash-test-|/Diagnostics/|/mode-scale-|/screen-\d|/screen-size-|/mission-reset-\d+\.png$|preview\.png$|\.remember-login(?:\.[0-9a-f]{32}\.tmp)?$|\.(dpapi|pfx|p12|key|tlog|rlog|dmp|log|pdb)$|/(config\.xml|settings\.json|password\.bin|\.env)$') {
             throw "Private or test artifact in package: $name"
         }
     }
@@ -38,6 +38,7 @@ try {
         'MissionPlanner.ArduPilot.dll'='MissionPlanner.ArduPilot.dll'
         'MissionPlanner.Utilities.dll'='MissionPlanner.Utilities.dll'
         'MissionPlanner.Comms.dll'='MissionPlanner.Comms.dll'
+        'DroneCAN.dll'='DroneCAN.dll'
         'MAVLink.dll'='MAVLink.dll'
     }
     foreach($file in $files.Keys) {

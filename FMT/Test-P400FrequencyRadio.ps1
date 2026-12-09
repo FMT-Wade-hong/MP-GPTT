@@ -35,7 +35,7 @@ public class FrequencyWire : IP400Transport {
 public static class FrequencyRadioTests {
  static void Check(bool ok,string name){if(!ok)throw new Exception(name);Console.WriteLine("PASS: "+name);}
  public static void Run() {
-  foreach(var fault in new[]{"","reject","mismatch","timeout","NB","pattern","blank","changed","cancel"}) {
+  foreach(var fault in new[]{"","reject","mismatch","timeout","NB","pattern","P840","future","blank","changed","cancel"}) {
    var w=new FrequencyWire(); var c=new P400AtClient(w,null); var token=CancellationToken.None;
    c.EnterAsync(true,token).GetAwaiter().GetResult();
    var original=P400FrequencyPlan.Parse(c.ReadFrequencyTableAsync(1,token).GetAwaiter().GetResult());
@@ -43,12 +43,14 @@ public static class FrequencyRadioTests {
    w.Fault=fault;
    if(fault=="NB") w.Mode="0";
    if(fault=="pattern") w.Hopping="0";
+   if(fault=="P840") {w.Mode="3";p.Frequencies=Enumerable.Repeat("840.300000",50).ToArray();}
+   if(fault=="future") {w.Mode="99";p.Frequencies=Enumerable.Repeat("1200.300000",50).ToArray();}
    if(fault=="blank") p.Frequencies[3]="";
    if(fault=="changed") w.Values[4]="425.300000";
    if(fault=="cancel") {var cs=new CancellationTokenSource();cs.Cancel();token=cs.Token;}
    bool failed=false;try{c.WriteFrequencyTableAsync(1,p,original,token).GetAwaiter().GetResult();}catch(Exception){failed=true;}
    bool sent=w.Commands.Any(s=>s.StartsWith("ATP1="));
-   if(fault=="") Check(!failed&&sent&&!c.Unsaved&&c.Ready,"secondary table write and exact readback");
+   if(new[]{"","NB","pattern","P840","future"}.Contains(fault)) Check(!failed&&sent&&!c.Unsaved&&c.Ready,"table write without mode/band restrictions: "+fault);
    else if(new[]{"reject","mismatch","timeout"}.Contains(fault)) Check(failed&&sent&&c.Unsaved&&!c.Ready,"quarantine after "+fault);
    else Check(failed&&!sent,"no write for "+fault);
    Check(!w.Commands.Any(s=>s.StartsWith("ATP0=")||s.StartsWith("AT&W")),"no other table or settings saved");

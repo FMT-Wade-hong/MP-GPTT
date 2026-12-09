@@ -59,6 +59,9 @@ namespace MissionPlanner
         private float _aspd_error;
 
         private int _battery_remaining;
+        private Pcb3FuelTelemetry fuelTelemetry = new Pcb3FuelTelemetry();
+        private float snapshotFuelPercent = float.NaN;
+        private object fuelStream;
 
         internal double _battery_voltage;
 
@@ -144,6 +147,11 @@ namespace MissionPlanner
             get { return _parent; }
             set
             {
+                if (!ReferenceEquals(_parent, value))
+                {
+                    fuelTelemetry?.Reset();
+                    snapshotFuelPercent = float.NaN;
+                }
                 _parent = value;
                 if (parent != null)
                     if (parent.parent != null)
@@ -2329,7 +2337,69 @@ namespace MissionPlanner
 
         public object Clone()
         {
-            return MemberwiseClone();
+            var snapshot = (CurrentState)MemberwiseClone();
+            snapshot.snapshotFuelPercent = fuel_percent;
+            snapshot.fuelTelemetry = null;
+            return snapshot;
+        }
+
+        [GroupText("Engine")]
+        [DisplayText("油量 (%)")]
+        public float fuel_percent
+        {
+            get
+            {
+                if (fuelTelemetry == null)
+                    return snapshotFuelPercent;
+                TryGetFuelSource(out _, out _, out float percent);
+                return percent;
+            }
+        }
+
+        public bool TryGetFuelSource(out byte bus, out byte node, out float percent)
+        {
+            bus = node = 0;
+            percent = float.NaN;
+            if (fuelTelemetry == null)
+                return false;
+            lock (fuelTelemetry)
+            {
+                var now = FuelTelemetryTime();
+                if (now.HasValue)
+                    percent = fuelTelemetry.GetPercent(now.Value, out bus, out node);
+                return !float.IsNaN(percent);
+            }
+        }
+
+        private DateTime? FuelTelemetryTime()
+        {
+            var link = parent?.parent;
+            bool replaying = link?.logreadmode == true;
+            object stream = null;
+            if (replaying && link.logplaybackfile?.BaseStream?.CanRead == true)
+                stream = link.logplaybackfile;
+            else if (!replaying && link?.BaseStream?.IsOpen == true)
+                stream = link.BaseStream;
+            if (!ReferenceEquals(fuelStream, stream))
+            {
+                fuelTelemetry.Reset();
+                fuelStream = stream;
+            }
+            if (stream == null)
+                return null;
+            return replaying ? link.lastlogread : DateTime.UtcNow;
+        }
+
+        private void AcceptForwardedFuelFrame(object sender, byte bus, uint id, bool fd, byte length, byte[] data)
+        {
+            if (!ReferenceEquals(sender, parent?.parent) || fuelTelemetry == null)
+                return;
+            lock (fuelTelemetry)
+            {
+                var now = FuelTelemetryTime();
+                if (now.HasValue)
+                    fuelTelemetry.AcceptFrame(bus, id, fd, length, data, now.Value);
+            }
         }
 
         private void Parent_OnPacketReceived(object sender, MAVLink.MAVLinkMessage mavLinkMessage)
@@ -4276,6 +4346,18 @@ namespace MissionPlanner
                             }
                         }
                         break;
+                    case (uint)MAVLink.MAVLINK_MSG_ID.CAN_FRAME:
+                        {
+                            var frame = mavLinkMessage.ToStructure<MAVLink.mavlink_can_frame_t>();
+                            AcceptForwardedFuelFrame(sender, frame.bus, frame.id, false, frame.len, frame.data);
+                        }
+                        break;
+                    case (uint)MAVLink.MAVLINK_MSG_ID.CANFD_FRAME:
+                        {
+                            var frame = mavLinkMessage.ToStructure<MAVLink.mavlink_canfd_frame_t>();
+                            AcceptForwardedFuelFrame(sender, frame.bus, frame.id, true, frame.len, frame.data);
+                        }
+                        break;
                     case (uint)MAVLink.MAVLINK_MSG_ID.COMMAND_LONG:
                     case (uint)MAVLink.MAVLINK_MSG_ID.AUTOPILOT_VERSION_REQUEST:
                     case (uint)MAVLink.MAVLINK_MSG_ID.PARAM_REQUEST_LIST:
@@ -4289,8 +4371,6 @@ namespace MissionPlanner
                     case (uint)MAVLink.MAVLINK_MSG_ID.MISSION_REQUEST:
                     case (uint)MAVLink.MAVLINK_MSG_ID.MISSION_ACK:
                     case (uint)MAVLink.MAVLINK_MSG_ID.MAG_CAL_PROGRESS:
-                    case (uint)MAVLink.MAVLINK_MSG_ID.CAN_FRAME:
-                    case (uint)MAVLink.MAVLINK_MSG_ID.CANFD_FRAME:
                     case (uint)MAVLink.MAVLINK_MSG_ID.FILE_TRANSFER_PROTOCOL:
                     case (uint)MAVLink.MAVLINK_MSG_ID.LOG_DATA:
                     case (uint)MAVLink.MAVLINK_MSG_ID.DEVICE_OP_WRITE_REPLY:
@@ -4459,6 +4539,8 @@ namespace MissionPlanner
                 ratesensors = ratesensorsbackup;
                 raterc = ratercbackup;
                 datetime = DateTime.MinValue;
+                fuelTelemetry?.Reset();
+                snapshotFuelPercent = float.NaN;
                 battery_usedmah = 0;
                 _lastcurrent = DateTime.MinValue;
                 distTraveled = 0;

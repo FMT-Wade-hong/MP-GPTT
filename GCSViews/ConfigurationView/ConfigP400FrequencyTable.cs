@@ -32,7 +32,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Padding = new Padding(8) };
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(new Label { Dock = DockStyle.Fill, AutoSize = true, Text = "50 筆頻率表（MHz）｜先在第一分頁進入 AT，再讀取／寫入模組\r\n10 個本機組合；保存組合不會寫入模組。寫入需完整 50 筆，僅 S128=2、S238=1。\r\n寫入自動保存並讀回驗證；主／副表分別操作，配對端不會同步修改。請在地面安全狀態操作。" }, 0, 0);
+            layout.Controls.Add(new Label { Dock = DockStyle.Fill, AutoSize = true, Text = "工程版 50 筆頻率表（MHz）｜先在第一分頁進入 AT，再讀取／寫入模組\r\n10 個本機組合；保存組合不會寫入模組。寫入需完整 50 筆，不以模式或頻段限制。\r\n寫入後讀回驗證；由模組判定是否接受。主／副表分別操作，配對端不會同步修改。" }, 0, 0);
             var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
             radioTable.Items.AddRange(new object[] { "主頻率表 ATP0", "副頻率表 ATP1" }); radioTable.SelectedIndex = 0;
             actions.Controls.Add(radioTable);

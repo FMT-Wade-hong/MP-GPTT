@@ -310,7 +310,8 @@ namespace MissionPlanner.Controls
                     graphicsObjectGDIP = null;
                     objBitmap?.Dispose();
                     foreach (var resource in new IDisposable[] { _whitePen, _whiteBrush, _redBrush,
-                        _orangeBrush, _blackPen, _greenPen, _orangePen, _redPen, font, _p, pth })
+                        _orangeBrush, _blackPen, _greenPen, _orangePen, _redPen, _fuelDialPen,
+                        _fuelNeedlePen, font, _p, pth })
                         resource.Dispose();
                 }
                 base.Dispose(disposing);
@@ -385,6 +386,7 @@ namespace MissionPlanner.Controls
         private int _batterycellcount = 0;
         private float _current = 0;
         private float _batteryremaining = 0;
+        private float _fuelPercent = float.NaN;
         private float _gpsfix = 0;
         private float _gpshdop = 0;
         private float _gpsfix2 = 0;
@@ -411,6 +413,19 @@ namespace MissionPlanner.Controls
         float _redSSAp = 90;
         float _yellowSSAp = 60;
         float _greenSSAp = 10;
+
+        [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values"), DefaultValue(float.NaN)]
+        public float fuelPercent
+        {
+            get { return _fuelPercent; }
+            set
+            {
+                float reading = value >= 0 && value <= 100 ? value : float.NaN;
+                if (_fuelPercent.Equals(reading)) return;
+                _fuelPercent = reading;
+                Invalidate();
+            }
+        }
 
         [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values")]
         public float throttlePercent
@@ -2126,6 +2141,8 @@ namespace MissionPlanner.Controls
         private readonly Pen _greenPen = new Pen(Color.Green, 2);
         private readonly Pen _orangePen = new Pen(Color.Orange, 2);
         private readonly Pen _redPen = new Pen(Color.Red, 2);
+        private readonly Pen _fuelDialPen = new Pen(Color.WhiteSmoke);
+        private readonly Pen _fuelNeedlePen = new Pen(Color.Coral);
 
         internal void doPaint()
         {
@@ -2607,7 +2624,8 @@ namespace MissionPlanner.Controls
                 }
 
                 // left scroller
-                Rectangle scrollbg = new Rectangle(0, halfheight - halfheight / 2, this.Width / 10, this.Height / 2);
+                Rectangle speedTape = new Rectangle(0, halfheight - halfheight / 2, this.Width / 10, this.Height / 2);
+                Rectangle scrollbg = speedTape;
 
                 if (displayspeed)
                 {
@@ -3081,6 +3099,10 @@ namespace MissionPlanner.Controls
 
                 //Console.WriteLine("HUD Height " + this.Height + " fontsize " + fontsize + " offset " + yBotOffset + " ypos0: " + yPos[0] + " ypos1: " + yPos[1]);
 
+                var batteryFontSize = fontsize * 1.3f;
+                if (!float.IsNaN(_fuelPercent))
+                    DrawFuelIndicator(speedTape.Bottom, displayicons ? Height - 6 - 3 * batteryFontSize : yPos[0], fontsize);
+
                 // battery
                 if (batteryon)
                 {
@@ -3118,7 +3140,6 @@ namespace MissionPlanner.Controls
 
                     if (displayicons)
                     {
-                        var batteryFontSize = fontsize * 1.3f;
                         var bottomsize = (int)((batteryFontSize + 2) * 3);
                         var iconWidth = bottomsize / 2;
                         var textX = iconWidth + 6;
@@ -3666,6 +3687,47 @@ namespace MissionPlanner.Controls
                 return calcfontsize(text, font, fontsize - 1, brush, targetwidth);
 
             return fontsize;
+        }
+
+        private void DrawFuelIndicator(float tapeBottom, float batteryTop, int fontsize)
+        {
+            // The space below the speed tape shrinks with the HUD. Keep both the icon and
+            // its digits inside that strip, and clear of custom telemetry to the right.
+            const int width = 75, height = 22;
+            float scale = Math.Min((batteryTop - tapeBottom - 2) / height,
+                Math.Min((Width / 8f + 13) / width, (fontsize + 1) / 10f));
+            if (scale <= 0) return;
+            float left = 3;
+            float top = (tapeBottom + batteryTop - height * scale) / 2f;
+            graphicsObject.ResetTransform();
+            graphicsObject.FillRectangle(FmtWaypointBadgeBrush, new RectangleF(left, top, width * scale, height * scale));
+
+            // A fuel pump and hose distinguish this gauge from the battery icon below.
+            float pumpX = left + 3 * scale, pumpY = top + 4 * scale;
+            graphicsObject.FillRectangle(Brushes.WhiteSmoke, new RectangleF(pumpX, pumpY, 8 * scale, 13 * scale));
+            graphicsObject.FillRectangle(Brushes.MidnightBlue, new RectangleF(pumpX + scale, pumpY + 2 * scale, 6 * scale, 4 * scale));
+            graphicsObject.FillRectangle(Brushes.WhiteSmoke, new RectangleF(pumpX - scale, pumpY + 12 * scale, 10 * scale, 2 * scale));
+            _fuelDialPen.Width = Math.Max(1, 1.4f * scale);
+            graphicsObject.DrawLine(_fuelDialPen, pumpX + 8 * scale, pumpY + 9 * scale, pumpX + 12 * scale, pumpY + 9 * scale);
+            graphicsObject.DrawLine(_fuelDialPen, pumpX + 12 * scale, pumpY + 9 * scale, pumpX + 12 * scale, pumpY + 4 * scale);
+            graphicsObject.DrawLine(_fuelDialPen, pumpX + 12 * scale, pumpY + 4 * scale, pumpX + 10 * scale, pumpY + 2 * scale);
+
+            // Sweep from lower left (empty), through the centre tick, to upper left (full).
+            float pivotX = left + 31 * scale, pivotY = top + 11 * scale;
+            for (int tick = 0; tick <= 4; tick++)
+            {
+                double angle = (125 + tick * 27.5) * deg2rad;
+                float dx = (float)Math.Cos(angle) * scale, dy = (float)Math.Sin(angle) * scale;
+                graphicsObject.DrawLine(_fuelDialPen, pivotX + 8 * dx, pivotY + 8 * dy, pivotX + 11 * dx, pivotY + 11 * dy);
+            }
+            double needle = (125 + _fuelPercent * 1.1) * deg2rad;
+            _fuelNeedlePen.Width = Math.Max(1, 2 * scale);
+            graphicsObject.DrawLine(_fuelNeedlePen, pivotX, pivotY, pivotX + 9 * scale * (float)Math.Cos(needle),
+                pivotY + 9 * scale * (float)Math.Sin(needle));
+
+            float textSize = 13 * scale;
+            drawstring(Math.Round(_fuelPercent, MidpointRounding.AwayFromZero).ToString("0") + "%", font,
+                textSize, (SolidBrush)Brushes.WhiteSmoke, left + 34 * scale, top + (height * scale - textSize) / 2);
         }
 
         private void DrawFmtBadgeColumns(RectangleF bounds, string label, string value, string unit, Font font, float size)

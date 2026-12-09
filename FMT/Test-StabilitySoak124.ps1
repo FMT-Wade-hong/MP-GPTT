@@ -1,5 +1,5 @@
 param([string]$Directory='bin/Release124/net461', [ValidateRange(30,1800)][int]$Seconds=600,
-    [string]$Report='tmp/release124-soak.json', [switch]$NoForcedGc)
+    [string]$Report='tmp/release124-soak.json', [switch]$NoForcedGc, [switch]$ExerciseFuel)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Test-RoverChinese.ps1" -Directory $Directory
 Add-Type -TypeDefinition @'
@@ -54,6 +54,11 @@ try {
     while($clock.Elapsed.TotalSeconds -lt $Seconds) {
         $frames++
         foreach($hud in @($gdi,$gl)) {
+            if ($ExerciseFuel) {
+                # Cycle through every integer percentage and one missing reading.
+                $level = $frames % 102
+                $hud.fuelPercent = if ($level -eq 101) { [single]::NaN } else { [single]$level }
+            }
             $hud.roll=[single](30*[Math]::Sin($frames/30)); $hud.pitch=[single](10*[Math]::Cos($frames/30))
             $hud.heading=[single]($frames%360); $hud.alt=[single]($frames%200)
             if(($frames%10) -eq 0){$hud.Size=[Drawing.Size]::new((360+($frames%80)),(270+[int](($frames%80)*.75)))}
@@ -98,7 +103,7 @@ try {
     if($growth.PrivateMiB -gt 150 -or $growth.Handles -gt 150 -or $growth.GdiObjects -gt 100 -or $growth.UserObjects -gt 100){throw 'Retained resources kept growing after warm-up'}
     [pscustomobject]@{Passed=$true; DurationSeconds=[Math]::Round($clock.Elapsed.TotalSeconds,1);
         FramesPerHud=$frames; IcePages=$pages; OpenGL=$gl.opengl; Samples=$samples.ToArray();
-        GrowthAfterWarmup=$growth; ForcedGcBeforeSample=(!$NoForcedGc);
+        GrowthAfterWarmup=$growth; ForcedGcBeforeSample=(!$NoForcedGc); ExercisedFuel=[bool]$ExerciseFuel;
         Note=$(if($NoForcedGc){'Offline WinForms/GDI/OpenGL exercise with normal GC; samples include uncollected allocations; no vehicle or flight validation.'}else{'Offline WinForms/GDI/OpenGL exercise; GC at samples measures retained resources; no vehicle or flight validation.'})} |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Report -Encoding UTF8
     Write-Output "PASS: $Seconds-second offline soak; $frames frames per HUD; $pages ICE lifecycles; repeated mode resizing; bounded sampled resources; forced GC=$(!$NoForcedGc)."

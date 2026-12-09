@@ -1,16 +1,14 @@
-using MissionPlanner.Utilities;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
+using System.Security.Cryptography;
 using System.Windows.Forms;
 
 namespace MissionPlanner.FMT
 {
     internal sealed class FmtLoginForm : Form
     {
-        private const string RememberAccountKey = "fmt_remember_login_account";
-        private const string RememberedUserKey = "fmt_remembered_login_user";
-
         private static readonly Color CardBackground = Color.FromArgb(5, 13, 17);
         private readonly FmtLoginInput userName = new FmtLoginInput(false);
         private readonly FmtLoginInput password = new FmtLoginInput(true);
@@ -37,8 +35,8 @@ namespace MissionPlanner.FMT
             AddInput(userName, 414, 428, 540, 59);
             AddInput(password, 414, 553, 540, 58);
 
-            var rememberBounds = ScaleRectangle(410, 631, 260, 39);
-            rememberAccount.Text = "Remember account";
+            var rememberBounds = ScaleRectangle(410, 631, 540, 39);
+            rememberAccount.Text = "記住帳號和密碼";
             rememberAccount.AutoSize = false;
             rememberAccount.ForeColor = Color.FromArgb(210, 215, 218);
             rememberAccount.BackColor = CardBackground;
@@ -71,15 +69,27 @@ namespace MissionPlanner.FMT
             error.Size = errorBounds.Size;
             Controls.Add(error);
 
-            var remember = string.Equals(Settings.Instance[RememberAccountKey], "true",
-                StringComparison.OrdinalIgnoreCase);
-            rememberAccount.Checked = remember;
-            userName.Text = remember && !string.IsNullOrWhiteSpace(Settings.Instance[RememberedUserKey])
-                ? Settings.Instance[RememberedUserKey]
-                : FmtAuthentication.DefaultUserName;
+            bool saved = FmtRememberedLogin.Load(out var savedUser, out var savedPassword);
+            rememberAccount.Checked = saved;
+            userName.Text = savedUser;
+            password.Text = savedPassword;
+            rememberAccount.CheckedChanged += (sender, args) =>
+            {
+                if (rememberAccount.Checked || !saved)
+                    return;
+                if (TrySaveLogin(string.Empty, string.Empty))
+                    saved = false;
+                else
+                    rememberAccount.Checked = true;
+            };
 
             AcceptButton = login;
-            Shown += (sender, args) => password.FocusInput();
+            Shown += (sender, args) =>
+            {
+                if (userName.Text.Length == 0) userName.FocusInput();
+                else if (password.Text.Length == 0) password.FocusInput();
+                else login.Focus();
+            };
         }
 
         protected override void Dispose(bool disposing)
@@ -113,9 +123,10 @@ namespace MissionPlanner.FMT
         {
             if (FmtAuthentication.ValidateLogin(userName.Text, password.Text))
             {
-                Settings.Instance[RememberAccountKey] = rememberAccount.Checked ? "true" : "false";
-                Settings.Instance[RememberedUserKey] = rememberAccount.Checked ? userName.Text.Trim() : string.Empty;
-                Settings.Instance.Save();
+                bool remember = rememberAccount.Checked;
+                if (!TrySaveLogin(remember ? userName.Text.Trim() : string.Empty, remember ? password.Text : string.Empty))
+                    MessageBox.Show(this, remember ? "登入成功，但無法儲存本次帳密。" : "登入成功，但無法清除記住的帳密。", Text,
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
                 DialogResult = DialogResult.OK;
                 Close();
@@ -125,6 +136,22 @@ namespace MissionPlanner.FMT
             error.Text = "Invalid account or password.";
             password.Text = string.Empty;
             password.FocusInput();
+        }
+
+        private bool TrySaveLogin(string account, string secret)
+        {
+            try
+            {
+                FmtRememberedLogin.Save(account, secret);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                ex is CryptographicException || ex is NotSupportedException)
+            {
+                if (account.Length == 0)
+                    error.Text = "無法清除記住的帳密，請重試。";
+                return false;
+            }
         }
     }
 
