@@ -1,4 +1,5 @@
-param([string]$Directory = 'bin/ParameterChineseFullTest/net461')
+param([string]$Directory = 'bin/ParameterChineseFullTest/net461',
+      [string]$CachedMetadataPath = 'C:/ProgramData/Mission Planner/ArduCopter.apm.pdef.xml')
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
 $assembly = [Reflection.Assembly]::LoadFrom((Resolve-Path "$Directory/FMTPlanner.exe"))
@@ -23,17 +24,39 @@ try {
     [xml]$metadata = Get-Content ParameterMetaDataBackup.xml -Raw -Encoding UTF8
     $sources = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($node in $metadata.SelectNodes('//Description')) { $sources.Add($node.InnerText) | Out-Null }
-    $cachedPath = 'C:/ProgramData/Mission Planner/ArduCopter.apm.pdef.xml'
     $cached = $null
-    if (Test-Path $cachedPath) {
-        [xml]$cached = Get-Content $cachedPath -Raw -Encoding UTF8
-        foreach ($node in $cached.SelectNodes('//param')) { $sources.Add([string]$node.documentation) | Out-Null }
+    if ($CachedMetadataPath -and (Test-Path -LiteralPath $CachedMetadataPath)) {
+        [xml]$cached = Get-Content -LiteralPath $CachedMetadataPath -Raw -Encoding UTF8
     }
     $translations = $type.GetField('FmtDescriptionTranslations', $flags).GetValue($null)
+    $missing = New-Object 'System.Collections.Generic.HashSet[string]'
     foreach ($key in $translations.Keys) {
-        if ($cached -and !$sources.Contains($key)) { throw "Missing metadata source: $key" }
+        if (!$sources.Contains($key)) { [void]$missing.Add($key) }
     }
-    if ($cached) { "PASS: all $($translations.Count) translations match bundled or cached source metadata" }
+    foreach ($file in Get-ChildItem (Join-Path $PSScriptRoot '../ExtLibs/Utilities/ParameterMetadata') -Filter '*.apm.pdef.xml.gz') {
+        if (!$missing.Count) { break }
+        $stream = [IO.File]::OpenRead($file.FullName)
+        try {
+            $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+            try {
+                $reader = [Xml.XmlReader]::Create($gzip)
+                try {
+                    while ($missing.Count -and $reader.ReadToFollowing('param')) {
+                        [void]$missing.Remove($reader.GetAttribute('documentation'))
+                    }
+                } finally { $reader.Dispose() }
+            } finally { $gzip.Dispose() }
+        } finally { $stream.Dispose() }
+    }
+    # Some historical descriptions predate the bundled XML. Only the archived English keys are source evidence.
+    $historical = $missing.Count
+    if ($historical) {
+        [Reflection.Assembly]::LoadFrom((Resolve-Path "$Directory/Newtonsoft.Json.dll")) | Out-Null
+        $catalog = [Newtonsoft.Json.Linq.JObject]::Parse([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Localization/Parameters.zh-TW.draft.json')))
+        foreach ($entry in $catalog.Properties()) { [void]$missing.Remove($entry.Name) }
+    }
+    if ($missing.Count) { throw "Missing metadata source: $($missing -join '; ')" }
+    "PASS: $($translations.Count - $historical) translation sources match bundled metadata; $historical match historical English source keys"
     $display = $type.GetMethod('GetFmtDisplayDescription', $flags)
     $option = $type.GetMethod('LocalizeFmtOption', $flags)
     $ek3 = @($metadata.Params.ArduCopter2.ChildNodes | Where-Object Name -like 'EK3_*')

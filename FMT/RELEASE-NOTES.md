@@ -6,4 +6,4 @@
 - **P400 工程設定。** 可直接輸入參數，也可寫入舊手冊未列出的模式、代碼與頻率，由模組回覆結果。主副頻率表寫入前備份，寫入後逐筆讀回核對。
 - **記住帳號和密碼。** 升級後勾選並成功登入一次，下次啟動會填好兩欄，按 **Sign in** 即可。密碼使用 Windows 目前使用者的金鑰加密保存。取消勾選後，再次開啟兩欄會留白。
 
-本次驗證範圍為 Windows 離線測試。實體 PCB3、P400 及飛行器的端到端操作仍待實機驗證。[V1.3.0 發布驗證](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/FMT/RELEASE-AUDIT-V1.3.0.md) · [繁體中文操作手冊](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/README-FMT.md) · [完整更新紀錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/CHANGELOG-FMT.md)
+95 組 Windows 離線測試通過。10 分鐘連續運作中，GDI 與 OpenGL 的油量 HUD 各繪製 8,349 幀。實體 PCB3、P400 及飛行器的端到端操作仍待實機驗證。[V1.3.0 發布驗證](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/FMT/RELEASE-AUDIT-V1.3.0.md) · [繁體中文操作手冊](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/README-FMT.md) · [完整更新紀錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/CHANGELOG-FMT.md)

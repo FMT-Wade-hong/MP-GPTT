@@ -2,7 +2,7 @@
 
 下載 **FeiMaoTecPlanner V1.3.0** 可攜式套件，完整解壓縮後，在解壓目錄中執行 `FMTPlanner-V1.3.0.exe`。
 
-> 本版新增 PCB3 油量 HUD、P400 工程設定直接輸入，以及登入帳密記憶。[V1.3.0 發布驗證](FMT/RELEASE-AUDIT-V1.3.0.md)
+> 本版新增 PCB3 油量 HUD、P400 工程設定直接輸入，以及登入帳密記憶。95 組 Windows 離線測試及 10 分鐘連續運作測試通過。實機與實飛仍待驗證。[V1.3.0 發布驗證](FMT/RELEASE-AUDIT-V1.3.0.md)
 
 <p align="center">
   <img src="https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.1.6/FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="420">
