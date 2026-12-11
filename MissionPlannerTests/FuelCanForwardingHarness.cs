@@ -352,9 +352,25 @@ internal static class FuelCanForwardingHarness
             int baseline = subs.Count;
             int otherFrames = 0;
             int observer = link.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.CAN_FRAME, m => { otherFrames++; return true; }, SystemId, ComponentId);
-            toolType.GetMethod("StartMavlinkCAN", fields).Invoke(tool, new object[] { (byte)2 });
+            // Setup runs a cancellable modal dialog. Retain its result for diagnostics
+            // so a closed session doesn't surface as an unrelated reflection error.
+            MissionPlanner.Utilities.ProgressWorkerEventArgs setup = null;
+            using (var observe = new System.Windows.Forms.Timer { Interval = 100 })
+            {
+                observe.Tick += (s, e) =>
+                {
+                    setup = Application.OpenForms.OfType<MissionPlanner.Controls.ProgressReporterDialogue>()
+                        .FirstOrDefault()?.doWorkArgs;
+                    if (setup != null) observe.Stop();
+                };
+                observe.Start();
+                toolType.GetMethod("StartMavlinkCAN", fields).Invoke(tool, new object[] { (byte)2 });
+            }
             var can = (Can)toolType.GetField("can", fields).GetValue(tool);
+            Require(can != null, $"CAN2 setup disconnected before handover: cancelled={setup?.CancelRequested}, " +
+                $"error={setup?.ErrorMessage}, open={wire.IsOpen}, sameLink={ReferenceEquals(MainV2.comPort, link)}");
             var input = (Stream)typeof(Can).GetField("sr", fields).GetValue(can);
+            Require(input != null, "CAN2 setup completed without an input stream");
             var sample = new Can.uavcan_protocol_debug_KeyValue { key = System.Text.Encoding.ASCII.GetBytes("fuel_level_pct"), key_len = 14, value = 62.5f };
             // Independent FD capture of the sensor message, from the board's native DSDL and libcanard.
             byte[] nativeFuel = {
