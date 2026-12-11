@@ -370,7 +370,20 @@ namespace MissionPlanner.Controls
             }
         }
 
-        void imageLoader()
+        private OpenTK.GameWindow CreateImageWindow(GraphicsMode mode)
+        {
+            // OpenTK links the worker context to the map's share group during construction.
+            // A concurrent UI MakeCurrent can fail with WGL ERROR_BUSY during that link.
+            textureSemaphore.Wait();
+            try
+            {
+                if (stopImageLoader) return null;
+                return new OpenTK.GameWindow(640, 480, mode);
+            }
+            finally { textureSemaphore.Release(); }
+        }
+
+        void imageLoader(GraphicsMode mode)
         {
             try
             {
@@ -378,8 +391,9 @@ namespace MissionPlanner.Controls
             GMaps.Instance.CacheOnIdleRead = false;
             GMaps.Instance.BoostCacheEngine = true;
             // shared context
-            using (var win = new OpenTK.GameWindow(640, 480, Context.GraphicsMode))
+            using (var win = CreateImageWindow(mode))
             {
+            if (win == null) return;
             win.Visible = false;
             IMGContext = win.Context;
             core.Zoom = 20;
@@ -1175,7 +1189,8 @@ namespace MissionPlanner.Controls
             test_Resize(null, null);
             if (!GraphicsFailed)
             {
-                _imageloaderThread = new Thread(imageLoader) { IsBackground = true, Name = "gl imageLoader" };
+                var mode = Context.GraphicsMode;
+                _imageloaderThread = new Thread(() => imageLoader(mode)) { IsBackground = true, Name = "gl imageLoader" };
                 _imageloaderThread.Start();
             }
             }
