@@ -27,6 +27,23 @@ namespace MissionPlanner.ArduPilot
             catch (JsonException) { return null; } // Legacy arrays cannot prove completeness; download again once.
         }
 
+        public static bool TryRestore(MAVState vehicle, string json)
+        {
+            var cached = Read(json);
+            if (cached == null) return false;
+            // A cached table receives no PARAM_VALUE stream to populate the types used by PARAM_SET.
+            lock (vehicle.param_types)
+            {
+                vehicle.param_types.Clear();
+                foreach (var parameter in cached)
+                    vehicle.param_types[parameter.Name] = parameter.TypeAP;
+            }
+            vehicle.param.Clear();
+            vehicle.param.TotalReported = cached.TotalReported;
+            vehicle.param.AddRange(cached);
+            return true;
+        }
+
         public static string Write(MAVLink.MAVLinkParamList parameters)
         {
             var snapshot = new ParameterCacheSnapshot

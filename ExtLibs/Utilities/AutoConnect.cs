@@ -229,52 +229,9 @@ namespace MissionPlanner.Utilities
                 if (connectionInfo.Protocol == ProtocolType.Serial &&
                     connectionInfo.Direction == Direction.Outbound)
                 {
-                    try
-                    {
-                        // try anything already connected
-                        Task.Run(() =>
-                        {
-                            Parallel.ForEach(SerialPort.GetPortNames(), port =>
-                            {
-                                try
-                                {
-                                    var serial = new SerialPort(port, connectionInfo.Port);
-                                    serial.ReadBufferSize = 1024 * 300;
-                                    serial.Open();
-                                    // sample 1.2seconds
-                                    Thread.Sleep(1200);
-                                    var btr = serial.BytesToRead;
-                                    var buffer = new byte[btr];
-                                    serial.Read(buffer, 0, buffer.Length);
-                                    serial.Close();
-                                    var parse = new MAVLink.MavlinkParse();
-                                    var st = buffer.ToMemoryStream();
-                                    while (st.Position < st.Length)
-                                    {
-                                        var packet = parse.ReadPacket(st);
-                                        if (packet != null)
-                                        {
-                                            if (packet.msgid == (int)MAVLink.MAVLINK_MSG_ID.HEARTBEAT)
-                                            {
-                                                NewMavlinkConnection?.BeginInvoke(null, serial, null, null);
-                                                return;
-                                            }
-                                        }
-                                    }
-                                }
-                                catch
-                                {
-                                }
-                            });
-                        });
-
-
-                    }
-                    catch (Exception ex)
-                    {
-                        log.Error(ex);
-                    }
-
+                    var connected = NewMavlinkConnection;
+                    if (connected != null)
+                        CommsSerialScan.ScanForHeartbeats(connectionInfo.Port, serial => connected(null, serial));
                     return;
                 }
             }

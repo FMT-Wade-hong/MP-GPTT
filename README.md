@@ -1,43 +1,63 @@
-# FeiMaoTecPlanner V1.3.0
-
-下載 **FeiMaoTecPlanner V1.3.0** 可攜式套件，完整解壓縮後，在解壓目錄中執行 `FMTPlanner-V1.3.0.exe`。
-
-> 本版新增 PCB3 油量 HUD、P400 工程設定直接輸入，以及登入帳密記憶。95 組 Windows 離線測試及 10 分鐘連續運作測試通過。實機與實飛仍待驗證。[V1.3.0 發布驗證](FMT/RELEASE-AUDIT-V1.3.0.md)
+# FeiMaoTecPlanner V1.3.1
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.1.6/FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="420">
+  <a href="https://www.feimaotec.com"><img src="FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="420"></a>
 </p>
 
 <p align="center">
   <strong>FMT 飛貓科技客製化 Mission Planner 地面站</strong><br>
-  多旋翼、定翼機及 VTOL／QuadPlane 共用操作環境
+  適用於多旋翼、定翼機、VTOL／QuadPlane 與車船
 </p>
 
 <p align="center">
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip"><strong>下載 FMTPlanner V1.3.0</strong></a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip"><strong>下載 FMTPlanner V1.3.1（Windows ZIP）</strong></a>
+  ·
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip.sha256">SHA-256 校驗檔</a>
   ·
   <a href="README-FMT.md">繁體中文圖文操作手冊</a>
   ·
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.0">版本發布頁</a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1">版本發布頁</a>
 </p>
 
-![Version](https://img.shields.io/badge/version-V1.3.0-22a9dc)
+![Version](https://img.shields.io/badge/version-V1.3.1-22a9dc)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078d4)
 ![Package](https://img.shields.io/badge/package-portable%20ZIP-35a853)
 ![Language](https://img.shields.io/badge/UI-English%20%7C%20繁體中文-f0ad00)
+
+## V1.3.1 主要更新
+
+| 項目 | 本版變更 |
+|---|---|
+| 飛控系統編號 | 修正飛控以新編號回覆卻顯示寫入失敗的問題。變更 `MAV_SYSID` 或 `SYSID_THISMAV` 後，請重新連線核對新編號。 |
+| 參數與 PID | 批次寫入時最後才變更系統編號，未確認的修改會保留。解鎖狀態下也能調整 PID，寫入後會讀回核對。 |
+| 姿態儀與紀錄 | 改善 HUD 在切頁、重連或繪圖失敗後停止更新的問題。LOG 檔案大小與預期不符時會顯示暫存檔位置，遇到同名檔案時自動改名。 |
+| COM 與數傳 | 改善序列埠掃描與重連。[3DR／SiK 設定](FMT/SIK-SETTINGS.md)只寫入修改過的欄位，分別核對本機與遠端的讀值和儲存結果。 |
+| 車／船模式 | STEERING 顯示「輔助駕駛」，SMART_RTL 顯示「循跡返航」。 |
+
+[V1.3.1 發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.1.md) · [完整更新紀錄](CHANGELOG-FMT.md)
+
+## 快速開始
+
+1. 下載 [FMTPlanner-V1.3.1.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip)，將 ZIP **完整解壓縮**到可寫入的資料夾。
+2. 在解壓縮後的資料夾執行 **FMTPlanner-V1.3.1.exe**。初次使用請參閱[登入說明](README-FMT.md#下載啟動與登入)並變更預設密碼。
+3. 在右上角選擇飛控的 COM 埠與傳輸速率，按 **CONNECT／連線**。
+4. 若要同時使用多個 COM 埠，在上方主選單圖示列按右鍵，選 **Connection Options** 加入另一條鏈路。從右上角下拉選單切換機體，核對埠名與系統編號。[多 COM 操作說明](README-FMT.md#多個-com-埠與系統編號)
 
 ## 軟體資訊
 
 | 項目 | 內容 |
 |---|---|
-| 軟體名稱 | **FeiMaoTecPlanner V1.3.0** |
-| 執行檔 | 本機建置 **FMTPlanner.exe**；下載套件 **FMTPlanner-V1.3.0.exe** |
+| 軟體名稱 | **FeiMaoTecPlanner V1.3.1** |
+| 執行檔 | 可攜版 `FMTPlanner-V1.3.1.exe`，自行建置時為 `FMTPlanner.exe` |
 | 公司／品牌 | **FMT 飛貓科技** |
 | 基礎專案 | ArduPilot Mission Planner |
 | 支援系統 | Windows |
 | 發布形式 | 解壓縮後即可執行的可攜式 ZIP |
-| 支援構型 | 多旋翼、定翼機、VTOL／QuadPlane |
+| 支援構型 | 多旋翼、定翼機、VTOL／QuadPlane、車／船 |
 | 介面語言 | 預設英文，可使用繁體中文 |
+
+<details>
+<summary>歷史版本功能與驗證紀錄（V1.3.0 及更早版本）</summary>
 
 ## V1.3.0 主要更新
 
@@ -46,7 +66,7 @@
 - **P400 工程設定。** 整數欄位可直接輸入，手冊選項供參考。新模式或舊手冊未列出的頻率可交由模組判定。頻率表寫入前備份，寫入後逐筆讀回比對。
 - **記住帳號和密碼。** 勾選後成功登入一次，下次開啟會自動填好兩欄，再按 **Sign in** 即可。密碼由 Windows 以目前使用者身分加密保存。取消勾選後，下次開啟兩欄會留白。
 
-[本版驗證範圍](FMT/RELEASE-AUDIT-V1.3.0.md) · [完整更新紀錄](CHANGELOG-FMT.md)
+[V1.3.0 驗證範圍](FMT/RELEASE-AUDIT-V1.3.0.md) · [完整更新紀錄](CHANGELOG-FMT.md)
 
 ## V1.2.6 主要更新（歷史版本）
 
@@ -137,7 +157,9 @@
 
 已完成 Release 編譯、離線／模擬測試與 ZIP 校驗；尚未完成實機端到端驗證。數傳設定、搖桿及接力控制須先在拆槳或無動力地面狀態驗證。
 
-### P400 工程設定（V1.3.0）
+</details>
+
+## P400 工程設定
 
 1. 從「初始配置 → 硬體設備（選擇性）→ P400 數傳設定」進入，選擇模組的 COM 埠。進入 AT 會中斷該模組的 DATA 傳輸，請先釋放該埠。
 2. 可在現有 AT 連線修改 S102（鮑率）與 S110（資料格式）。返回 DATA 後，連接端須配合模組實際採用的設定。
@@ -180,14 +202,6 @@
 
 ![飛行高度與地形剖面](https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.1.6/FMT/ManualImages/v110-height-profile.png)
 
-## 快速開始
-
-1. 下載 [FMTPlanner-V1.3.0.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip)。
-2. 將 ZIP **完整解壓縮**到可寫入的資料夾。
-3. 執行 **FMTPlanner-V1.3.0.exe**，不要直接在壓縮檔內啟動。
-4. 登入後選擇正確 COM 埠與傳輸速率，再按 **CONNECT／連線**。
-5. 正式使用前請變更預設密碼，並先完成飛控校正與任務安全檢查。
-
 ## 三種飛行器常用設定
 
 | 構型 | 常用設定 |
@@ -200,10 +214,10 @@
 
 ## 文件與下載
 
-- [V1.3.0 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.0)
-- [下載可攜式程式](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip)
+- [V1.3.1 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1)
+- [Windows 可攜式 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip.sha256)
 - [完整繁體中文圖文操作手冊](README-FMT.md)
-- [版本變更記錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.0/CHANGELOG-FMT.md)
+- [版本變更記錄](CHANGELOG-FMT.md)
 - [FMT 飛貓科技官網](https://www.feimaotec.com)
 
 ## 安全提醒

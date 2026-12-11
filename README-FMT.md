@@ -1,6 +1,13 @@
-# FeiMaoTecPlanner V1.3.0（FMTPlanner）使用手冊
+# FeiMaoTecPlanner V1.3.1（FMTPlanner）使用手冊
 
-目前正式版本為 **FeiMaoTecPlanner V1.3.0**。下載 ZIP 並完整解壓縮，在同一資料夾執行 `FMTPlanner-V1.3.0.exe`。[下載可攜式 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.0/FMTPlanner-V1.3.0.zip) · [版本發布頁與校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.0) · [V1.3.0 驗證紀錄](FMT/RELEASE-AUDIT-V1.3.0.md)
+**Windows 可攜版**請下載 [FMTPlanner-V1.3.1.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.1.exe`。
+
+[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip.sha256) · [版本發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.1.md) · [更新紀錄](CHANGELOG-FMT.md)
+
+V1.3.1 修正飛控以新系統編號回覆時誤報寫入失敗的問題，並改善 HUD 重繪、COM 重連和 LOG 下載。若要連接多台飛控或更改編號，請見[多個 COM 埠與系統編號](#多個-com-埠與系統編號)。
+
+<details>
+<summary>既有功能與先前版本的變更說明</summary>
 
 V1.2.5 修正進階調校修改不變色與寫入未確認成功的問題，參數表以一般小數顯示（例如 `0.00001`），並修正高位遮罩與整數讀回精度。進階調校寫入後會另行讀回；失敗保留修改並列出要求值／讀回值。無法以目前傳輸方式精確表示的整數會在送出前拒絕，避免改到其他位元。
 
@@ -46,8 +53,10 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 
 本版追加 HUD 圖像資源釋放，以及 ICE／起飛頁參數寫入的防重複、作業互斥與離頁取消。若寫入途中離頁或斷線，已送出的封包不能撤回，請重新讀取確認實際值。新增 `C:\ProgramData\Mission Planner\Diagnostics\crash.log` 本機錯誤紀錄（加上 `.1`／`.2` 備份，每檔上限 256 KiB），保留參數錯誤與未處理例外；不自動上傳。既有歷史日誌未刪除。離線測試通過仍不能取代實機長時間驗證。
 
+</details>
+
 <p align="center">
-  <img src="FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="360">
+  <a href="https://www.feimaotec.com"><img src="FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="360"></a>
 </p>
 
 **FeiMaoTecPlanner** 是由 **FMT 飛貓科技**以 ArduPilot Mission Planner 為基礎製作的客製化地面站軟體，重點包含 FMT 品牌介面、飛行快捷操作、TitanPlanner 風格姿態儀、台灣限禁航區、任務安全檢查、參數保護及繁體中文介面。
@@ -60,6 +69,7 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 - [下載、啟動與登入](#下載啟動與登入)
 - [主畫面導覽](#主畫面導覽)
 - [連線飛控](#連線飛控)
+- [多個 COM 埠與系統編號](#多個-com-埠與系統編號)
 - [MQTT 橋接與數傳設定](#mqtt-橋接與數傳設定)
 - [接力控制與控制來源切換](#接力控制與控制來源切換)
 - [解鎖與上鎖](#解鎖與上鎖)
@@ -114,9 +124,9 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 
 ![FMTPlanner V1.1.6 登入畫面](FMT/Assets/fmt-login-v111.png)
 
-1. 到 GitHub 專案右側的 **Releases／發布**下載最新版 `FMTPlanner-VX.X.X.zip`。
+1. 從 [V1.3.1 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1)下載 `FMTPlanner-V1.3.1.zip` 和 `FMTPlanner-V1.3.1.zip.sha256`。在下載資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.1.zip -Algorithm SHA256`。結果中的 Hash 應與校驗檔第一欄相同，英文字母大小寫可忽略。
 2. 將 ZIP 完整解壓縮到可寫入的資料夾，不要直接在壓縮檔內執行。
-3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.0.exe`。
+3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.1.exe`。
 4. 在登入畫面輸入預設帳號與密碼：
 
    - 帳號：`FMT`
@@ -125,6 +135,33 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 5. 希望下次自動填入兩欄時，勾選「記住帳號和密碼」再按 **Sign in**。舊版只保存帳號，升級後請手動輸入一次密碼並成功登入。密碼由 Windows 以目前使用者身分加密保存。下次開啟可直接按 **Sign in**，取消勾選後下次開啟兩欄會留白。
 
 > 正式使用前應變更預設密碼。FMTPlanner 是可攜式程式，正常啟動時不會另外顯示命令提示字元視窗。
+
+## 多個 COM 埠與系統編號
+
+### 逐一連接
+
+1. 從右上角選擇第一台飛控的 COM 埠和鮑率，按 **CONNECT／連線**，等候參數讀取完成。
+2. 在上方主選單圖示列按右鍵，選 **Connection Options**。指定另一個 COM 埠和對應的鮑率，按 **Connect**。需要更多鏈路時，重複此步驟。
+3. 從右上角機體下拉選單切換控制目標。選單會顯示埠名、系統編號和機型。修改參數或上傳任務前，請核對三者是否符合預期。
+
+每條序列鏈路使用不同的 COM 埠。不同飛控建議使用不同的系統編號。若同一台飛控經兩個埠連線，系統編號會相同，在「配置／調試 → 群飛管理」也可能出現兩筆紀錄。
+
+### 使用清單一次連接
+
+也可以把每條鏈路寫成一行純文字，存為 `Connection.txt`。以下範例連接兩個埠，請依實際設備更換埠名與鮑率。
+
+```text
+serial:COM3:57600
+serial:COM5:115200
+```
+
+先確認清單中的埠尚未占用。在上方主選單圖示列按右鍵，選 **Connection List** 並開啟文字檔。連線後從右上角機體下拉選單逐一核對。
+
+### 變更飛控系統編號
+
+在完整參數列表修改 `MAV_SYSID`（舊版韌體為 `SYSID_THISMAV`）。同時修改多個參數時，程式會先確認其他項目，最後再變更編號。
+
+飛控可能立即使用新編號回覆。看到變號確認後，請重新連線並核對新編號。若顯示「未能確認寫入」，請先重新連線、讀取飛控目前的值，再決定是否重試。
 
 ## MQTT 橋接與數傳設定
 
@@ -321,6 +358,8 @@ FMTPlanner 使用台灣民航局公開資料在地圖上呈現：
 ![完整參數列表](FMT/ManualImages/v110-parameter-list.png)
 
 完整參數列表不會再次彈出密碼視窗，避免重複驗證造成參數儲存格無法編輯。
+
+在「進階調校」修改 PID 時，變更的欄位會以綠色標示。按「寫入參數」後，程式會讀回核對，保留尚未確認的修改。V1.3.1 在飛控解鎖狀態下也可操作此頁。若連線為唯讀、正在回放紀錄、目前地面站沒有控制權或有其他通訊作業進行中，請先確認連線與作業狀態。
 
 預設參數密碼為 `1234`；管理用萬用密碼為 `9103`。兩者公開於原始碼與本文件，因此只能視為避免誤觸的介面保護，不能當作真正的資安存取控制。正式部署前應變更預設密碼，並限制可接觸飛控與電腦的人員。
 

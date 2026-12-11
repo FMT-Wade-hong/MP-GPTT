@@ -37,6 +37,12 @@ namespace MissionPlanner.Controls
                 // until the BaseStream is open.
                 MainV2.instance.doConnect(mav, CMB_serialport.Text, CMB_baudrate.Text, getparams:false);
 
+                if (mav.BaseStream?.IsOpen != true)
+                {
+                    mav.Dispose();
+                    return;
+                }
+
                 MainV2.Comports.Add(mav);
 
                 // It is now safe to fetch params

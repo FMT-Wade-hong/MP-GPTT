@@ -29,7 +29,6 @@ namespace MissionPlanner.Radio
         private bool beta;
 
         private string firmwarefile = Path.GetTempFileName();
-        private Dictionary<Control, bool> _DefaultLocalEnabled = new Dictionary<Control, bool>();
         private Dictionary<ComboBox, object> _DefaultCBObjects = new Dictionary<ComboBox, object>();
         RFD.RFD900.TSession _Session;
         ExtraParamControlsSet _LocalExtraParams;
@@ -101,7 +100,11 @@ S15: MAX_WINDOW=131
                 new Control[] {
                 lblRGLOBAL_RETRIES, RGLOBAL_RETRIES, lblRSER_BRK_DETMS, RSER_BRK_DETMS}, true);
 
-            // setup netid
+            // These lists are suggestions. The firmware owns the set of valid values.
+            foreach (var box in new[] { groupBoxLocal, groupBoxRemote })
+                foreach (var combo in box.Controls.OfType<ComboBox>())
+                    combo.DropDownStyle = ComboBoxStyle.DropDown;
+
             NETID.DataSource = Enumerable.Range(0, 500).ToArray();
             RNETID.DataSource = Enumerable.Range(0, 500).ToArray();
 
@@ -115,15 +118,8 @@ S15: MAX_WINDOW=131
             MAX_WINDOW.DataSource = Enumerable.Range(33, 131 - 32).ToArray();
             RMAX_WINDOW.DataSource = Enumerable.Range(33, 131 - 32).ToArray();
 
-            foreach (Control C in groupBoxLocal.Controls)
-            {
-                _DefaultLocalEnabled[C] = C.Enabled;
-            }
-            foreach (Control C in groupBoxRemote.Controls)
-            {
-                _DefaultLocalEnabled[C] = C.Enabled;
-            }
-
+            ENCRYPTION_LEVEL.TextUpdate += ENCRYPTION_LEVEL_CheckedChanged;
+            RENCRYPTION_LEVEL.TextUpdate += RENCRYPTION_LEVEL_CheckedChanged;
             SaveDefaultCBObjects(SERIAL_SPEED);
             SaveDefaultCBObjects(RSERIAL_SPEED);
 
@@ -581,7 +577,10 @@ S15: MAX_WINDOW=131
         {
             if (control.GetType() == typeof(CheckBox))
             {
-                return new TSetting<int>(((CheckBox)control).Checked ? 1 : 0);
+                var check = (CheckBox)control;
+                if (check.CheckState == CheckState.Indeterminate && check.Tag is int original)
+                    return new TSetting<int>(original);
+                return new TSetting<int>(check.Checked ? 1 : 0);
             }
             else if (control is TextBox)
             {
@@ -610,7 +609,7 @@ S15: MAX_WINDOW=131
         {
             if (y is TSetting<int>)
             {
-                return x is RFD.RFD900.TSetting && ((RFD.RFD900.TSetting)x).Value != ((TSetting<int>)y).Value;
+                return x is RFD.RFD900.TShortSetting numeric && numeric.Value != ((TSetting<int>)y).Value;
             }
             else if (y is TSetting<string>)
             {
@@ -632,7 +631,7 @@ S15: MAX_WINDOW=131
         {
             if (Value is TSetting<int>)
             {
-                RFD.RFD900.TSetting y = (RFD.RFD900.TSetting)Orig.Clone();
+                var y = (RFD.RFD900.TShortSetting)Orig.Clone();
                 y.Value = ((TSetting<int>)Value).Value;
                 return y;
             }
@@ -660,11 +659,14 @@ S15: MAX_WINDOW=131
 
             foreach (var kvp in Orig)
             {
+                if (kvp.Key == "FORMAT") continue;
                 var control = FindControlInGroupBox(GB, (Remote ? "R" : "") + kvp.Key);
 
                 if (control != null)
                 {
                     var S = GetSettingFromControl(control);
+                    if (S == null && control is ComboBox && kvp.Value is RFD.RFD900.TShortSetting)
+                        throw new FormatException((Remote ? "遠端 " : "本機 ") + kvp.Key + " 請輸入整數。");
 
                     if (S != null)
                     {
@@ -677,114 +679,6 @@ S15: MAX_WINDOW=131
             }
 
             return Result;
-        }
-
-        /// <summary>
-        /// Check that the settings in the given groupbox are valid.  If invalid, shows a message box listing the issues.
-        /// </summary>
-        /// <param name="GB"></param>
-        /// <param name="Remote">Whether it's for the remote modem.</param>
-        /// <param name="Orig">The settings read from the modem.  Must not be null.</param>
-        /// <returns>true if valid, false if invalid.  </returns>
-        bool CheckSettingsValid(GroupBox GB, bool Remote,
-            Dictionary<string, RFD.RFD900.TBaseSetting> Orig)
-        {
-            var Changed = GetUpdatedSettingsFromGroupBox(Orig, GB, Remote);
-
-            Dictionary<string, RFD.RFD900.TBaseSetting> NewSettings = new Dictionary<string, RFD.RFD900.TBaseSetting>(Orig);
-            RFDLib.Collections.Update(NewSettings, Changed);
-
-            RFD.RFD900.TSettings Settings = new RFD.RFD900.TSettings(NewSettings);
-
-            var Errors = Settings.CheckValid();
-
-            if (Errors.Length == 0)
-            {
-                return true;
-            }
-            else
-            {
-                string ErrorMsg = fmtChinese
-                    ? (Remote ? "遠端" : "本機") + "設定無效，已取消操作："
-                    : (Remote ? "Remote" : "Local") + " settings invalid, operation aborted:";
-
-                foreach (var em in Errors)
-                {
-                    ErrorMsg += "\n\t" + em;
-                }
-
-                ShowRadioMessage(ErrorMsg);
-
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// Save settings from GUI to a modem.
-        /// </summary>
-        /// <param name="GB">The relevant groupbox.  Must not be null.</param>
-        /// <param name="Remote">true if remote modem, false if local.</param>
-        /// <param name="Port">The serial port to use.  Must not be null.</param>
-        /// <param name="Orig">The settings read from the modem.  These are not modified by this function.  Must not be null.</param>
-        void SaveSettingsFromGroupBox(GroupBox GB, bool Remote, ICommsSerial Port,
-            Dictionary<string, RFD.RFD900.TBaseSetting> Orig)
-        {
-            var Changed = GetUpdatedSettingsFromGroupBox(Orig, GB, Remote);
-            string CommandPrefix = Remote ? "R" : "A";
-
-            foreach (var kvp in Changed)
-            {
-                if (!kvp.Key.Contains("FORMAT"))
-                {
-                    var cmdanswer = doCommand(Port,
-                        CommandPrefix + "T" + kvp.Value.Designator + "=" + kvp.Value.GetValueAsString(), 
-                        kvp.Value.Designator.Contains("&E"));
-
-                    if (cmdanswer.Contains("OK"))
-                    {
-                        if (kvp.Key.Contains("GPO1_1R_COUT") ||
-                            kvp.Key.Contains("GPO1_3SBUSOUT"))
-                        {
-                            if (kvp.Value is RFD.RFD900.TSetting && ((RFD.RFD900.TSetting)kvp.Value).Value == 1)
-                            {
-                                //Also need to set RTPO.
-                                cmdanswer = doCommand(Port,
-                                    CommandPrefix + "TPO=1");
-                            }
-                            else
-                            {
-                                cmdanswer = doCommand(Port,
-                                    CommandPrefix + "TPI=1");
-                            }
-                        }
-                        else if (kvp.Key.Contains("GPI1_1R_CIN") ||
-                            kvp.Key.Contains("GPO1_3SBUSIN"))
-                        {
-                            //Also need to set RTPI.
-                            cmdanswer = doCommand(Port,
-                                CommandPrefix + "TPI=1");
-                        }
-                        if (!cmdanswer.Contains("OK"))
-                        {
-                            ShowRadioMessage("Set Command error");
-                        }
-
-                    }
-                    else
-                    {
-                        if (Remote && (kvp.Key == "ENCRYPTION_LEVEL"))
-                        {
-                            // set this on the local radio as well.
-                            doCommand(Port, "AT" + kvp.Value.Designator + "=" + kvp.Value.GetValueAsString());
-                            // both radios should now be using the default key
-                        }
-                        else
-                        {
-                            ShowRadioMessage("Set Command error");
-                        }
-                    }
-                }
-            }
         }
 
         /// <summary>
@@ -821,13 +715,12 @@ S15: MAX_WINDOW=131
             }
             else
             {
-                if (CB.Text == "0")
+                switch (GetEncryptionLevelValue(CB) & 0xf)
                 {
-                    return 0;
-                }
-                else
-                {
-                    return 32;
+                    case 0: return 0;
+                    case 2: return 48;
+                    case 3: return 64;
+                    default: return 32;
                 }
             }
         }
@@ -866,176 +759,6 @@ S15: MAX_WINDOW=131
         private void BUT_savesettings_Click(object sender, EventArgs e)
         {
             ExecuteEmbeddedOperation(SaveCurrentSettings);
-        }
-
-        private void SaveCurrentSettings()
-        {
-            if (_LocalSettings == null) { ShowRadioMessage("Please read settings first."); return; }
-            if (EmbeddedPortProvider != null &&
-                (!ValidateEmbeddedKey(ENCRYPTION_LEVEL, AESKEY, "本機") ||
-                (RTI.Text != "" && !ValidateEmbeddedKey(RENCRYPTION_LEVEL, RAESKEY, "遠端")))) return;
-            if (!ConfirmEmbeddedWrite("寫入設定", "將寫入本機及可連線的遠端數傳參數；不相容的設定可能使數傳斷線。")) return;
-            if (
-                    (
-                        (RTI.Text == "") || 
-                        CheckSettingsValid
-                            (
-                                groupBoxRemote, true,
-                                RFDLib.Collections.Translate(_RemoteSettings.Settings, (x) => (RFD.RFD900.TBaseSetting)x)
-                            )
-                    )
-                    &&
-                    CheckSettingsValid
-                    (
-                        groupBoxLocal, false,
-                        RFDLib.Collections.Translate(_LocalSettings.Settings, (x) => (RFD.RFD900.TBaseSetting)x)
-                    )
-                )
-            {
-
-                //EndSession();
-                var Session = GetSession();
-
-                if (Session == null)
-                {
-                    return;
-                }
-
-                List<Control> EnabledControls = new List<Control>();
-                foreach (Control C in groupBoxLocal.Controls)
-                {
-                    if (C.Enabled)
-                    {
-                        EnabledControls.Add(C);
-                    }
-                }
-                foreach (Control C in groupBoxRemote.Controls)
-                {
-                    if (C.Enabled)
-                    {
-                        EnabledControls.Add(C);
-                    }
-                }
-
-                EnableConfigControls(false, false);
-                EnableProgrammingControls(false);
-                lbl_status.Text = "Connecting";
-
-                if (Session.PutIntoATCommandMode() == RFD.RFD900.TSession.TMode.AT_COMMAND)
-                {
-                    // cleanup
-                    doCommand(Session.Port, "AT&T", false, 1);
-
-                    Session.Port.DiscardInBuffer();
-
-                    lbl_status.Text = "Doing Command";
-
-
-                    if (RTI.Text != "")
-                    {
-                        // remote
-                        var answer = doCommand(Session.Port, "RTI5", true);
-
-                        SaveSettingsFromGroupBox(groupBoxRemote, true, Session.Port,
-                            RFDLib.Collections.Translate(_RemoteSettings.Settings, (x) => (RFD.RFD900.TBaseSetting)x));
-
-                        Sleep(100);
-                    }
-
-                    Session.Port.DiscardInBuffer();
-                    {
-                        //local
-                        string answer = "";
-                        for (int n = 0; n < 5; n++)
-                        {
-                            answer = doCommand(Session.Port, "ATI5", true);
-                            if (answer.Length != 0)
-                            {
-                                break;
-                            }
-                        }
-
-                        SaveSettingsFromGroupBox(groupBoxLocal, false, Session.Port,
-                            RFDLib.Collections.Translate(_LocalSettings.Settings, (x) => (RFD.RFD900.TBaseSetting)x));
-
-                        // set encryption keys at the same time, so if we are enabled we dont lose comms.
-                        // we have set encryption to on for both radios, they will be using the default key atm
-                        if (GetIsEncryptionEnabled(RENCRYPTION_LEVEL))
-                        {
-                            int MaxKeyLength = GetEncryptionMaxKeyLength(RENCRYPTION_LEVEL);
-                            RAESKEY.Text = RAESKEY.Text.Trim();
-
-                            if (System.Text.RegularExpressions.Regex.IsMatch(RAESKEY.Text, @"\A\b[0-9a-fA-F]+\b\Z")
-                                && (RAESKEY.Text.Length <= MaxKeyLength))
-                            {
-                                doCommand(Session.Port, "RT&E=" + RAESKEY.Text.PadRight(MaxKeyLength, '0'), true);
-                            }
-                            else
-                            {
-                                //Complain that encryption key invalid.
-                                lbl_status.Text = "Fail";
-                                ShowRadioMessage("Encryption key not valid hex number <= " + MaxKeyLength.ToString() + " hex numerals");
-                            }
-                        }
-                        if (GetIsEncryptionEnabled(ENCRYPTION_LEVEL))
-                        {
-                            int MaxKeyLength = GetEncryptionMaxKeyLength(ENCRYPTION_LEVEL);
-                            AESKEY.Text = AESKEY.Text.Trim();
-
-                            if (System.Text.RegularExpressions.Regex.IsMatch(AESKEY.Text, @"\A\b[0-9a-fA-F]+\b\Z")
-                                && (AESKEY.Text.Length <= MaxKeyLength))
-                            {
-                                doCommand(Session.Port, "AT&E=" + AESKEY.Text.PadRight(MaxKeyLength, '0'), true);
-                            }
-                            else
-                            {
-                                //Complain that encryption key invalid.
-                                lbl_status.Text = "Fail";
-                                ShowRadioMessage("Encryption key not valid hex number <= " + MaxKeyLength.ToString() + " hex numerals");
-                            }
-                        }
-
-
-                        if (RTI.Text != "")
-                        {
-                            // write it
-                            doCommand(Session.Port, "RT&W");
-
-                            // return to normal mode
-                            doCommand(Session.Port, "RTZ");
-                        }
-
-                        // write it
-                        var cmdwriteanswer = doCommand(Session.Port, "AT&W");
-                        if (!cmdwriteanswer.Contains("OK"))
-                        {
-                            ShowRadioMessage("Failed to save parameters");
-                        }
-
-                        // return to normal mode
-                        doCommand(Session.Port, "ATZ");
-                    }
-
-                    lbl_status.Text = "Done";
-                    EnableConfigControls(true, true);
-                }
-                else
-                {
-                    // return to normal mode
-                    doCommand(Session.Port, "ATZ");
-
-                    lbl_status.Text = "Fail";
-                    ShowRadioMessage("Failed to enter command mode");
-                    EnableConfigControls(true, false);
-                }
-
-                //Need to do this because modem rebooted.
-                Session.PutIntoATCommandModeAssumingInTransparentMode();
-
-                EnableProgrammingControls(true);
-
-                UpdateSetPPMFailSafeButtons();
-            }
         }
 
         /// <summary>
@@ -1119,89 +842,86 @@ S15: MAX_WINDOW=131
         private bool SetupCBWithSetting(ComboBox CB, Dictionary<string, RFD.RFD900.TBaseSetting> Settings,
             string Value, bool Remote, string SettingName)
         {
-            if (SettingName == "TXPOWER")
-            {
-                CB.Tag = null;
-                CB.DataSource = new[] { "1", "2", "5", "8", "11", "14", "17", "20" };
-                CB.SelectedIndex = -1;
-                CB.SelectedItem = Value;
-                return CB.Text == Value;
-            }
-            // Handle frequencies before metadata: old radios return TShortSetting,
-            // and generated ranges need not contain the exact reported frequency.
-            if (SettingName == "MIN_FREQ" || SettingName == "MAX_FREQ")
-            {
-                int frequency;
-                if (!int.TryParse(Value, out frequency))
-                    return false;
-                var options = CB.Items.Cast<object>().Select(item => item.ToString()).ToList();
-                if (!options.Contains(Value))
-                    options.Add(Value);
-                CB.Tag = null;
-                CB.DataSource = options;
-                CB.SelectedItem = Value;
-                return CB.Text == Value;
-            }
-            if (Settings.ContainsKey(SettingName) && Settings[SettingName] is RFD.RFD900.TSetting)
-            {
-                var Setting = (RFD.RFD900.TSetting)Settings[SettingName];
-                if (Setting.Options != null)
-                {
-                    //Use options.
-                    string[] OptionNames = Setting.GetOptionNames();
-                    string OptionName = Setting.GetOptionNameForValue(Value);
-                    if (OptionName == null)
-                    {
-                        Array.Resize(ref OptionNames, OptionNames.Length + 1);
-                        OptionNames[OptionNames.Length - 1] = Value;
-                        OptionName = Value;
-                    }
+            if (!int.TryParse(Value, out var number))
+                return false;
 
-                    CB.DataSource = OptionNames;
-                    CB.Text = OptionName;
-                    CB.Tag = Setting;
-                    return true;
-                }
-                if (Setting.Range != null)
-                {
-                    CB.DataSource = Setting.Range.GetOptionsIncludingValue(Setting.Value);
-                    CB.Text = Value;
-                    CB.Tag = null;
-                    return true;
-                }
-            }
-            
+            // Legacy SiK reports only a number. A value missing from a list must
+            // never turn into its first entry when the user saves other fields.
+            CB.DropDownStyle = ComboBoxStyle.DropDown;
+            Settings.TryGetValue(SettingName, out var entry);
+            var setting = entry as RFD.RFD900.TSetting;
             CB.Tag = null;
-            CB.Text = Value;
-            return false;
+            var display = number.ToString();
+            if (setting?.Options != null && setting.Options.Length > 0)
+            {
+                // Some modems report a literal baud rate (57600) where the
+                // fallback list uses 57600 as the label for register value 57.
+                // Keep that side in literal units without changing shared metadata.
+                if (!setting.Options.Any(o => o.Value == number) &&
+                    setting.Options.Any(o => o.OptionName == display))
+                {
+                    setting = (RFD.RFD900.TSetting)setting.Clone();
+                    setting.Options = setting.Options.Select(o => int.TryParse(o.OptionName, out var raw)
+                        ? new RFD.RFD900.TSetting.TOption(raw, o.OptionName) : o).ToArray();
+                }
+                CB.Tag = setting;
+                if (SettingName == "MAVLINK")
+                {
+                    // Preserve the numeric SelectedValue used by the quick presets.
+                    CB.DataSource = setting.Options.Select(o =>
+                        new KeyValuePair<int, string>(o.Value, o.OptionName)).ToArray();
+                }
+                else
+                {
+                    CB.DataSource = setting.GetOptionNames();
+                }
+                display = setting.GetOptionNameForValue(display) ?? display;
+            }
+            else if (SettingName == "MAVLINK")
+            {
+                // Use the labels from this modem's simple/full list, if present.
+                foreach (var item in CB.Items.OfType<KeyValuePair<int, string>>())
+                    if (item.Key == number) display = item.Value;
+            }
+            else if (setting?.Range != null)
+            {
+                CB.DataSource = setting.Range.GetOptionsIncludingValue(number);
+            }
+            else if (SettingName == "TXPOWER")
+            {
+                var board = Remote && !string.IsNullOrEmpty(RTI2?.Text)
+                    ? RTI2.Text : _Session?.Board.ToString();
+                CB.DataSource = board != null && board.StartsWith("DEVICE_ID_RFD", StringComparison.Ordinal)
+                    ? Range(0, 1, 30) : new[] { 1, 2, 5, 8, 11, 14, 17, 20 };
+            }
+            else if (SettingName == "MANCHESTER" || SettingName == "AUTO_POWER")
+            {
+                CB.DataSource = new[] { 0, 1 };
+            }
+
+            CB.SelectedIndex = -1;
+            CB.Text = display;
+            return int.TryParse(GetCBValue(CB), out var shown) && shown == number;
         }
 
         private string GetCBValue(ComboBox CB)
         {
-            if (CB.Tag != null)
+            var text = CB.Text.Trim();
+            if (CB.Tag is RFD.RFD900.TSetting setting && setting.Options != null)
             {
-                RFD.RFD900.TSetting Setting = (RFD.RFD900.TSetting)CB.Tag;
-                foreach (var O in Setting.Options)
+                foreach (var O in setting.Options)
                 {
-                    if (O.OptionName == CB.Text)
+                    if (O.OptionName == text)
                     {
                         return O.Value.ToString();
                     }
                 }
             }
 
-            //If got to here, and it's a MAVLink setting, revert back to the old method...
-            if (CB.Name.Contains("MAVLINK"))
-            {
-                var Value = CB.SelectedValue;
-                if (Value != null)
-                {
-                    return Value.ToString();
-                }
-            }
-
-            //If got here, just return the text.
-            return CB.Text;
+            // SelectedValue can still refer to the old item while the user types.
+            if (CB.SelectedItem is KeyValuePair<int, string> selected && selected.Value == text)
+                return selected.Key.ToString();
+            return text;
         }
 
         void SetupComboForMavlink(ComboBox CB,  bool Simple)
@@ -1210,7 +930,7 @@ S15: MAX_WINDOW=131
             if (Simple)
             {
                 dict = Enum.GetValues(typeof(mavlink_option_simple))
-                    .Cast<mavlink_option>()
+                    .Cast<mavlink_option_simple>()
                     .ToDictionary(t => (int)t, t => t.ToString());
             }
             else
@@ -1223,33 +943,9 @@ S15: MAX_WINDOW=131
             CB.DataSource = dict.ToArray();
         }
 
-        /// <summary>
-        /// Given an array of lines returned from ATI5 command from a modem,
-        /// remove the "[n]" from the start of the lines.  The "[n]" is returned
-        /// from a modem at the start of the lines if it is running multipoint firmware.
-        /// </summary>
-        /// <param name="items">The raw lines returned from the modem.  Must not be null.</param>
-        /// <param name="multipoint_fix">The character index into the string immediately after
-        /// the initial "[n]", or -1 if not multipoint.</param>
-        /// <returns>The modified lines.  Never null.</returns>
-        string[] ModifyReturnedStringsForMultipoint(string[] items, int multipoint_fix)
-        {
-            string[] Result = new string[items.Length];
-
-            for (int n = 0; n < items.Length; n++)
-            {
-                Result[n] = items[n];
-                if (multipoint_fix > 0 && items[n].Length > multipoint_fix)
-                {
-                    Result[n] = items[n].Substring(multipoint_fix).Trim();
-                }
-            }
-
-            return Result;
-        }
-
         Control FindControlInGroupBox(GroupBox GB, string Name)
         {
+            Name = Name.Replace("/", "_");
             Control Result = _DynamicLabelEditorPairRegister.FindAndSetUpEditorWithSettingName(Name);
             if (Result == null)
             {
@@ -1271,43 +967,6 @@ S15: MAX_WINDOW=131
         }
 
         /// <summary>
-        /// Returns whether it can be determined that the setting (from the given Settings) with the given
-        /// SettingName only has one value/option available (i.e. setting can't be changed).
-        /// </summary>
-        /// <param name="Settings">The dictionary of settings for the modem.  Must not be null.</param>
-        /// <param name="SettingName">The setting name.  Must not be null.</param>
-        /// <returns>Returns true if it can be determined that the setting can only have one value, otherwise false.</returns>
-        bool GetDoesCheckboxHaveOnlyOneOption(Dictionary<string, RFD.RFD900.TBaseSetting> Settings, string SettingName)
-        {
-            if (Settings.ContainsKey(SettingName))
-            {
-                var BaseSetting = Settings[SettingName];
-
-                if (BaseSetting is RFD.RFD900.TSetting)
-                {
-                    RFD.RFD900.TSetting Setting = (RFD.RFD900.TSetting)BaseSetting;
-
-                    if (Setting.Options != null)
-                    {
-                        if (Setting.Options.Length == 1)
-                        {
-                            return true;
-                        }
-                    }
-                    if (Setting.Range != null)
-                    {
-                        if (Setting.Range.GetOptions().Length == 1)
-                        {
-                            return true;
-                        }
-                    }
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
         /// Configure and return a spare editor if one is available.
         /// </summary>
         /// <param name="ThisSetting">The name of the setting to get the editor for.  Must not be null.</param>
@@ -1319,6 +978,27 @@ S15: MAX_WINDOW=131
             RFDLib.GUI.Settings.TLabelEditorPairRegister Reg = Remote ? _RemoteLabelEditorPairs : _LocalLabelEditorPairs;
             Control Result = null;
             string Description = Remote ? ThisSetting.Substring(1) : ThisSetting;
+
+            // HM-TRP reports these as plain S registers, without ranges or enums.
+            // Use the spare multipoint fields on each P2P modem independently.
+            if (Description == "MANCHESTER" || Description == "AUTO_POWER")
+            {
+                var autoPower = Description == "AUTO_POWER";
+                string label = fmtChinese ? (autoPower ? "自動功率" : "曼徹斯特編碼")
+                    : (autoPower ? "Auto power" : "Manchester");
+                var combo = Reg.GetSpareComboBox(ThisSetting, label);
+                if (combo != null)
+                {
+                    var hint = fmtChinese ? "（0 關閉，1 開啟）" : " (0 off, 1 on)";
+                    if (autoPower)
+                        hint += fmtChinese ? "。開啟時，發射功率為上限。" : ". TX power is the limit when enabled.";
+                    toolTip1.SetToolTip(combo, Description + hint);
+                }
+                return combo;
+            }
+
+            if (Setting.Range == null && Setting.Options == null)
+                return null;
 
             if (_KnownNameDescriptions.ContainsKey(Description))
             {
@@ -1353,54 +1033,26 @@ S15: MAX_WINDOW=131
             string Value,
             bool Remote)
         {
-            bool SomeSettingsInvalid = false;
             control.Parent.Enabled = true;
             control.Enabled = true;
 
-            if (control is CheckBox)
+            if (control is CheckBox check)
             {
-                ((CheckBox)control).Checked = Value == "1";
-                //If the setting can only have one option/value...
-                if (GetDoesCheckboxHaveOnlyOneOption(Settings, SettingName))
-                {
-                    //Disable the control
-                    control.Enabled = false;
-                }
+                if (!int.TryParse(Value, out var number))
+                    return true;
+                check.Tag = number;
+                check.CheckState = number == 0 ? CheckState.Unchecked :
+                    number == 1 ? CheckState.Checked : CheckState.Indeterminate;
             }
             else if (control is TextBox)
             {
                 ((TextBox)control).Text = Value;
             }
-            else if (control is ComboBox && (SettingName == "MIN_FREQ" || SettingName == "MAX_FREQ" || SettingName == "TXPOWER"))
+            else if (control is ComboBox combo)
             {
-                SomeSettingsInvalid = !SetupCBWithSetting((ComboBox)control, Settings,
-                    Value, Remote, SettingName);
+                return !SetupCBWithSetting(combo, Settings, Value, Remote, SettingName);
             }
-            else if (Settings.ContainsKey(SettingName) && Settings[SettingName] is RFD.RFD900.TSetting)
-            {
-                if (control.Name.Contains("MAVLINK") && 
-                    !(Settings.ContainsKey("MAVLINK") && 
-                    (Settings["MAVLINK"] is RFD.RFD900.TSetting && 
-                    ((RFD.RFD900.TSetting)Settings["MAVLINK"]).Options != null))) //
-                {
-                    var ans = Enum.Parse(typeof(mavlink_option), Value);
-                    ((ComboBox)control).Text = ans.ToString();
-                }
-                else if (control is ComboBox)
-                {
-                    if (!SetupCBWithSetting((ComboBox)control, Settings,
-                        Value, Remote, SettingName))
-                    {
-                        ((ComboBox)control).Text = Value;
-                        if (((ComboBox)control).Text != Value)
-                        {
-                            SomeSettingsInvalid = true;
-                        }
-                    }
-                }
-            }
-
-            return SomeSettingsInvalid;
+            return false;
         }
 
         /// <summary>
@@ -1434,15 +1086,9 @@ S15: MAX_WINDOW=131
         /// <returns>true if at least one setting had an invalid value, otherwise false.</returns>
         bool SetUpControlsWithValues(GroupBox GB, bool Remote, string[] items, Dictionary<string, RFD.RFD900.TBaseSetting> Settings)
         {
-            /*RFD900Tools.GUI.frmCfgTest frm = new RFD900Tools.GUI.frmCfgTest();
-            RFD900Tools.GUI.TConfig Cfg = new RFD900Tools.GUI.TConfig(frm.GetControl());
-            Cfg.Update(Settings, items);
-            frm.Show();*/
-
-            _LocalLabelEditorPairs.SetUp(new List<string>(Settings.Keys));
-            _RemoteLabelEditorPairs.SetUp(new List<string>(
-                RFDLib.Array.CherryPickArray(Settings.Keys.ToArray(), 
-                    (n) => "R" + n)));
+            var register = Remote ? _RemoteLabelEditorPairs : _LocalLabelEditorPairs;
+            var prefix = Remote ? "R" : "";
+            register.SetUp(Settings.Keys.Select(name => prefix + name.Replace("/", "_")).ToList());
 
             bool SomeSettingsInvalid = false;
 
@@ -1450,41 +1096,23 @@ S15: MAX_WINDOW=131
             {
                 var values = item.Split(new char[] { ':', '=' }, StringSplitOptions.RemoveEmptyEntries);
 
-                if (item.Contains("ANT_MODE"))
-                {
-                    System.Diagnostics.Debug.WriteLine("Ant mode");
-                }
-
                 if (values.Length == 3)
                 {
                     string SettingName = values[1].Trim();
                     string EditorName = values[1].Replace("/", "_").Trim();
+                    if (SettingName == "FORMAT") continue;
+                    var control = FindControlInGroupBox(GB, prefix + EditorName);
 
-                    var control = FindControlInGroupBox(GB, (Remote ? "R" : "") + EditorName);
-
-                    if (control == null)
-                    {
-                        if (Settings.ContainsKey(SettingName) && Settings[SettingName] is RFD.RFD900.TSetting)
-                        {
-                            var Setting = (RFD.RFD900.TSetting)Settings[SettingName];
-                            if (Setting.Range != null || Setting.Options != null)
-                            {
-                                control = GetSpareEditor((Remote ? "R" : "") + EditorName, Setting, Remote);
-                            }
-                        }
-                    }
+                    if (control == null && Settings.TryGetValue(SettingName, out var setting) &&
+                        setting is RFD.RFD900.TSetting numeric)
+                        control = GetSpareEditor(prefix + EditorName, numeric, Remote);
 
                     if (control != null)
                     {
                         GB.Enabled = true;
-                        SomeSettingsInvalid |= UpdateControlWithValue(control, 
-                            RFDLib.Collections.Translate(Settings, (x) => (RFD.RFD900.TBaseSetting)x),
+                        SomeSettingsInvalid |= UpdateControlWithValue(control, Settings,
                             SettingName, values[2].Trim(), Remote);
                     }
-                }
-                else
-                {
-                    log.Info("Odd config line :" + item);
                 }
             }
 
@@ -1537,98 +1165,38 @@ S15: MAX_WINDOW=131
             }
 
             _AlreadyInEncCheckChangedEvtHdlr = true;
-
-            ResetAllControls(groupBoxLocal);
-            ResetAllControls(groupBoxRemote);
-            SetupCBWithDefaultEncryptionOptions(ENCRYPTION_LEVEL);
-            SetupCBWithDefaultEncryptionOptions(RENCRYPTION_LEVEL);
-
-            EnableConfigControls(false, false);
-            EnableProgrammingControls(false);
-            lbl_status.Text = "Connecting";
-
-            //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Putting into AT CMD mode");
-
+            bool entered = false, remoteRead = false;
             try
             {
-                if (Session.PutIntoATCommandMode() == RFD.RFD900.TSession.TMode.AT_COMMAND)
+                ClearEmbeddedSettings();
+                _LocalLabelEditorPairs.Reset();
+                _RemoteLabelEditorPairs.Reset();
+                ResetAllControls(groupBoxLocal);
+                ResetAllControls(groupBoxRemote);
+                SetupCBWithDefaultEncryptionOptions(ENCRYPTION_LEVEL);
+                SetupCBWithDefaultEncryptionOptions(RENCRYPTION_LEVEL);
+                EnableConfigControls(false, false);
+                EnableProgrammingControls(false);
+                lbl_status.Text = "Connecting";
+                entered = Session.PutIntoATCommandMode() == RFD.RFD900.TSession.TMode.AT_COMMAND;
+                if (entered)
                 {
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done putting into AT CMD mode");
-
-                    bool SomeSettingsInvalid = false;
-                    // cleanup
                     doCommand(Session.Port, "AT&T", false, 1);
-                    /*Session.ATCClient.Timeout = 100;
-                    Session.ATCClient.DoCommand("AT&T");
-                    Session.ATCClient.Timeout = 1000;*/
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done AT&T cmd");
-
-                    Session.Port.DiscardInBuffer();
-
-                    lbl_status.Text = "Doing Command ATI & RTI";
-
-                    //Set the text box to show the radio version
-                    int multipoint_fix = -1;    //If this radio has multipoint firmware, the index within returned strings to use for returned values, otherwise -1.
-                    var ati_str = doCommand(Session.Port, "ATI").Trim(); //Session.ATCClient.DoQuery("ATI", true);// doCommand(Session.Port, "ATI").Trim();
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done ATI cmd");
-
-                    if (ati_str.StartsWith("["))
-                    {
-                        multipoint_fix = ati_str.IndexOf(']') + 1;
-                    }
-                    ATI.Text = ati_str;
-
-                    string LocalFWVer = RFD.RFD900.RFD900.ATIResponseToFWVersion(ati_str);
-
-                    NumberStyles style = NumberStyles.Any;
-
-                    //Get the board frequency.
-                    var freqstring = doCommand(Session.Port, "ATI3").Trim(); //Session.ATCClient.DoQuery("ATI3", true);// doCommand(Session.Port, "ATI3").Trim();
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done ATI3 cmd");
-
-                    //Some multipoint firmware versions don't reply to ATI command with [n] at start of reply, but they do for ATI3 command, so check for [n] again...
-                    if (multipoint_fix < 0 && freqstring.StartsWith("["))
-                    {
-                        multipoint_fix = freqstring.IndexOf(']') + 1;
-                    }
-
-                    if (multipoint_fix > 0)
-                    {
-                        freqstring = freqstring.Substring(multipoint_fix).Trim();
-                    }
-
-                    if (freqstring.ToLower().Contains('x'))
-                        style = NumberStyles.AllowHexSpecifier;
-
-                    var freq =
-                        (Uploader.Frequency)
-                            Enum.Parse(typeof (Uploader.Frequency),
-                                int.Parse(freqstring.ToLower().Replace("x", ""), style).ToString());
-
-                    ATI3.Text = freq.ToString();
-
-                    style = NumberStyles.Any;
-
-                    var boardstring = doCommand(Session.Port, "ATI2").Trim(); //Session.ATCClient.DoQuery("ATI2", true);// doCommand(Session.Port, "ATI2").Trim();
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done ATI2 cmd");
-
-                    if (multipoint_fix > 0)
-                    {
-                        boardstring = boardstring.Substring(multipoint_fix).Trim();
-                    }
-
-                    if (boardstring.ToLower().Contains('x'))
-                        style = NumberStyles.AllowHexSpecifier;
-
-                    Session.Board =
-                        (Uploader.Board)
-                            Enum.Parse(typeof (Uploader.Board),
-                                int.Parse(boardstring.ToLower().Replace("x", ""), style).ToString());
-
+                    ATI.Text = doCommand(Session.Port, "ATI").Trim();
+                    string LocalFWVer = RFD.RFD900.RFD900.ATIResponseToFWVersion(ATI.Text);
+                    string bandReply = doCommand(Session.Port, "ATI3").Trim();
+                    bool multipoint = ATI.Text.StartsWith("[") || bandReply.StartsWith("[");
+                    // The board and band identify menu suggestions. An unknown ID
+                    // must not discard an otherwise readable set of S registers.
+                    var freq = TryRadioId(bandReply, out var band)
+                        ? (Uploader.Frequency)band : Uploader.Frequency.FAILED;
+                    ATI3.Text = freq == Uploader.Frequency.FAILED ? "未識別" : freq.ToString();
+                    Session.Board = TryRadioId(doCommand(Session.Port, "ATI2"), out var id)
+                        ? (Uploader.Board)id : Uploader.Board.FAILED;
                     txtCountry.Text = GetCountryCodeFromSession(Session,
                                     (m) => m.GetCountryCode());
 
-                    ATI2.Text = Session.Board.ToString();
+                    ATI2.Text = Session.Board == Uploader.Board.FAILED ? "未識別" : Session.Board.ToString();
 
                     if (Session.Board == Uploader.Board.DEVICE_ID_RFD900X)
                     {
@@ -1685,6 +1253,13 @@ S15: MAX_WINDOW=131
                         MAX_FREQ.DataSource = Range(414000, 50, 460000);
                         RMAX_FREQ.DataSource = Range(414000, 50, 460000);
                     }
+                    else if (freq == Uploader.Frequency.FREQ_470)
+                    {
+                        MIN_FREQ.DataSource = Range(450000, 50, 490000);
+                        RMIN_FREQ.DataSource = Range(450000, 50, 490000);
+                        MAX_FREQ.DataSource = Range(450000, 50, 490000);
+                        RMAX_FREQ.DataSource = Range(450000, 50, 490000);
+                    }
                     else if (freq == Uploader.Frequency.FREQ_868)
                     {
                         MIN_FREQ.DataSource = Range(849000, 1000, 889000);
@@ -1694,369 +1269,118 @@ S15: MAX_WINDOW=131
                         RMAX_FREQ.DataSource = Range(849000, 1000, 889000);
                     }
 
-                    if (Session.Board == Uploader.Board.DEVICE_ID_RFD900 ||
-                            Session.Board == Uploader.Board.DEVICE_ID_RFD900A
-                            || Session.Board == Uploader.Board.DEVICE_ID_RFD900P ||
-                            Session.Board == Uploader.Board.DEVICE_ID_RFD900X)
+                    DUTY_CYCLE.DataSource = Range(0, 1, 100);
+                    RDUTY_CYCLE.DataSource = Range(0, 1, 100);
+                    LBT_RSSI.DataSource = new[] { 0 }.Concat(Range(25, 1, 220)).ToArray();
+                    RLBT_RSSI.DataSource = new[] { 0 }.Concat(Range(25, 1, 220)).ToArray();
+
+                    SetupComboForMavlink(MAVLINK, multipoint);
+                    RSSI.Text = doCommand(Session.Port, "ATI7").Trim();
+                    bool localIncomplete = ReadRadioSide(Session, false, Session.Board, null, out var local);
+                    if (local == null)
                     {
-                        TXPOWER.DataSource = new[] { 1, 2, 5, 8, 11, 14, 17, 20 };
-                        RTXPOWER.DataSource = new[] { 1, 2, 5, 8, 11, 14, 17, 20 };
+                        lbl_status.Text = "本機參數不完整，請重新讀取。";
+                        return;
                     }
-                    else
+                    _LocalSettings = local;
+                    bool remoteIncomplete = false;
+                    string remoteInfo = doCommand(Session.Port, "RTI").Trim();
+                    RTI.Text = remoteInfo.Length < 5 || ReplyLine(remoteInfo).StartsWith("ERROR", StringComparison.OrdinalIgnoreCase)
+                        ? "" : remoteInfo;
+                    if (RTI.Text.Length > 0)
                     {
-                        TXPOWER.DataSource = new[] { 1, 2, 5, 8, 11, 14, 17, 20 };
-                        RTXPOWER.DataSource = new[] { 1, 2, 5, 8, 11, 14, 17, 20 };
+                        remoteRead = true;
+                        txtRCountry.Text = GetCountryCodeFromSession(Session, m => m.GetRemoteCountryCode());
+                        var remoteBoard = TryRadioId(doCommand(Session.Port, "RTI2"), out var remoteId)
+                            ? (Uploader.Board)remoteId : Uploader.Board.FAILED;
+                        RTI2.Text = remoteBoard == Uploader.Board.FAILED ? "未識別" : remoteBoard.ToString();
+                        SetupComboForMavlink(RMAVLINK, multipoint || RTI.Text.StartsWith("["));
+                        var remoteVersion = RFD.RFD900.RFD900.ATIResponseToFWVersion(RTI.Text);
+                        remoteIncomplete = ReadRadioSide(Session, true, remoteBoard,
+                            LocalFWVer != null && LocalFWVer == remoteVersion ? local.Settings : null, out _RemoteSettings);
                     }
-
-                    if (Session.Board == Uploader.Board.DEVICE_ID_RFD900X)
-                    {
-                        LBT_RSSI.DataSource = Range(0, 25, 220);
-                        RLBT_RSSI.DataSource = Range(0, 25, 220);
-                    }
-                    else
-                    {
-                        LBT_RSSI.DataSource = Range(0, 1, 1);
-                        RLBT_RSSI.DataSource = Range(0, 1, 1);
-                    }
-
-                    if (multipoint_fix == -1)
-                    {
-                        var AESKey = doCommand(Session.Port, "AT&E?").Trim(); //Session.ATCClient.DoQuery("AT&E?", true);// doCommand(Session.Port, "AT&E?").Trim();
-                        if (AESKey.Contains("ERROR"))
-                        {
-                            AESKEY.Text = "";
-                            AESKEY.Enabled = false;
-                        }
-                        else
-                        {
-                            AESKEY.Text = AESKey;
-                            AESKEY.Enabled = true;
-                        }
-                        SetupComboForMavlink(MAVLINK, false);
-                    }
-                    else
-                    {
-                        AESKEY.Text = "";
-                        AESKEY.Enabled = false;
-                        SetupComboForMavlink(MAVLINK, true);
-                    }
-
-                    RSSI.Text = doCommand(Session.Port, "ATI7").Trim(); //Session.ATCClient.DoQuery("ATI7", true);// doCommand(Session.Port, "ATI7").Trim();
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done ATI7 cmd");
-
-
-                    lbl_status.Text = "Doing Command ATI5";
-
-                    var answer = doCommand(Session.Port, "ATI5", true); //Session.ATCClient.DoQueryWithMultiLineResponse("ATI5");// doCommand(Session.Port, "ATI5", true);
-
-                    bool Junk;
-
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Parsing local settings");
-
-                    var Settings = Session.GetSettings(false,
-                        Session.Board, answer, null, out Junk);
-
-                    _LocalSettings = new RFD.RFD900.TSettings(
-                        RFDLib.Collections.Translate(
-                            Settings, (x) => (RFD.RFD900.TBaseSetting)x));
-
-                    DisableRFD900xControls();
-
-                    var items = answer.Split('\n');
-
-                    foreach (var kvp in _DefaultLocalEnabled)
-                    {
-                        kvp.Key.Enabled = kvp.Value;
-                    }
-
-                    btnSaveToFile.Enabled = true;
-                    btnLoadFromFile.Enabled = true;
-
-                    _LocalLabelEditorPairs.Reset();
-
-                    if (ATI.Text.Contains("ASYNC"))
-                    {
-                        _LocalExtraParams.SetModel(Model.ASYNC, Settings);
-                    }
-                    else
-                    {
-                        if (ATI.Text.Contains("MP on") && (Session.Board == Uploader.Board.DEVICE_ID_RFD900X))
-                        {
-                            //This is multipoint firmware.
-                            _LocalExtraParams.SetModel(Model.MULTIPOINT_X, Settings);
-                        }
-                        else if ((items.Length > 0) && items[0].StartsWith("["))
-                        {
-                            _LocalExtraParams.SetModel(Model.MULTIPOINT, Settings);
-                        }
-                        else
-                        {
-                            //This is p2p firmware.
-                            _LocalExtraParams.SetModel(Model.P2P, Settings);
-                        }
-                    }
-
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done getting info out of local modem");
-
-                    //For each of the settings returned by the radio...
-                    SomeSettingsInvalid |= SetUpControlsWithValues(groupBoxLocal, false, ModifyReturnedStringsForMultipoint(items, multipoint_fix), Settings);
-
-                    btnRandom.Enabled = GetIsEncryptionEnabled(ENCRYPTION_LEVEL);
-                    //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done setting up controls for local modem");
-
-                    // remote
-                    foreach (Control ctl in groupBoxRemote.Controls)
-                    {
-                        if ((ctl.Name != "RSSI")&& (!(ctl is Label)) && !(ctl is Button))
-                        {
-                            ctl.ResetText();
-                        }
-                    }
-
-                    Session.Port.DiscardInBuffer();
-
-                    string RTIText = doCommand(Session.Port, "RTI");
-
-                    if ((RTIText.Length < 5) || RTIText.Substring(0, 5) == "ERROR")
-                    {
-                        RTI.Text = "";
-                    }
-                    else
-                    {
-                        RTI.Text = RTIText;
-                    }          
-
-                    string RemoteFWVer = RFD.RFD900.RFD900.ATIResponseToFWVersion(RTI.Text);
-
-                    txtRCountry.Text = GetCountryCodeFromSession(Session, (m) => m.GetRemoteCountryCode());
-
-                    if (RTI.Text != "")
-                    {
-
-                        try
-                        {
-                            var resp = doCommand(Session.Port, "RTI2");
-                            if (resp.Trim() != "")
-                                RTI2.Text =
-                                    ((Uploader.Board)Enum.Parse(typeof(Uploader.Board), resp)).ToString();
-                        }
-                        catch
-                        {
-                        }
-
-                        if (multipoint_fix == -1)
-                        {
-                            var AESKey = doCommand(Session.Port, "RT&E?").Trim();
-                            if (AESKey.Contains("ERROR"))
-                            {
-                                RAESKEY.Text = "";
-                                RAESKEY.Enabled = false;
-                            }
-                            else
-                            {
-                                RAESKEY.Text = AESKey;
-                                RAESKEY.Enabled = true;
-                            }
-                            SetupComboForMavlink(RMAVLINK, false);
-                        }
-                        else
-                        {
-                            RAESKEY.Text = "";
-                            RAESKEY.Enabled = false;
-                            SetupComboForMavlink(RMAVLINK, true);
-                        }
-
-                        lbl_status.Text = "Doing Command RTI5";
-
-                        answer = doCommand(Session.Port, "RTI5", true);
-
-                        bool UsedAltRanges;
-
-                        var RemoteSettings = Session.GetSettings(true, Session.Board, answer, (LocalFWVer == RemoteFWVer) ? Settings : null, out UsedAltRanges);
-
-                        _RemoteSettings = new RFD.RFD900.TSettings(
-                            RFDLib.Collections.Translate(
-                                RemoteSettings, (x) => (RFD.RFD900.TBaseSetting)x));
-
-                        if ((RemoteFWVer != null) &&  (LocalFWVer != RemoteFWVer) && UsedAltRanges)
-                        {
-                            ShowRadioMessage("The ranges and options shown for the remote modem may not be accurate.  To ensure accurate, use the same firmware version in both the local and remote modems");
-                        }
-
-                        items = answer.Split('\n');
-                        _RemoteLabelEditorPairs.Reset();
-
-                        btnRemoteSaveToFile.Enabled = true;
-                        btnRemoteLoadFromFile.Enabled = true;
-
-                        if (RTI.Text.Contains("ASYNC"))
-                        {
-                            _RemoteExtraParams.SetModel(Model.ASYNC, RemoteSettings);
-                        }
-                        else
-                        {
-                            if (RTI.Text.Contains("MP on") && (Session.Board == Uploader.Board.DEVICE_ID_RFD900X))
-                            {
-                                _RemoteExtraParams.SetModel(Model.MULTIPOINT_X, RemoteSettings);
-                            }
-                            else if ((items.Length > 0) && items[0].StartsWith("["))
-                            {
-                                //This is multipoint firmware.
-                                _RemoteExtraParams.SetModel(Model.MULTIPOINT, RemoteSettings);
-                            }
-                            else
-                            {
-                                //This is 2-point firmware.
-                                _RemoteExtraParams.SetModel(Model.P2P, RemoteSettings);
-                            }
-                        }
-
-                        //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done getting info from remote modem");
-
-                        SomeSettingsInvalid |= SetUpControlsWithValues(groupBoxRemote, true, items, RemoteSettings);
-
-                        //System.Diagnostics.Debug.WriteLine(SW.ElapsedMilliseconds.ToString() + ":  Done setting up controls for remote modem");
-
-                    }
-
-                    // off hook
-                    Session.PutIntoTransparentMode();
-
-                    if (SomeSettingsInvalid)
-                    {
-                        lbl_status.Text = "Done.  Some settings in modem were invalid.";
-                    }
-                    else
-                    {
-                        lbl_status.Text = "Done";
-                    }
-                    EnableConfigControls(true, true);
-
-
+                    lbl_status.Text = (localIncomplete ? "本機參數不完整" : "本機已讀取") +
+                        (RTI.Text.Length == 0 ? "，遠端未連線。" :
+                         remoteIncomplete ? "，遠端參數不完整。" : "，遠端已讀取。") +
+                        (localIncomplete || remoteIncomplete ? " 請重新讀取。" : "");
                 }
                 else
                 {
-                    // off hook
-                    Session.PutIntoTransparentMode();
-
                     lbl_status.Text = "Fail";
                     ShowRadioMessage("Failed to enter command mode.  Try power-cycling modem.");
-                    EnableConfigControls(true, false);
                 }
-
-                //BUT_Syncoptions.Enabled = true;
-
-                //BUT_savesettings.Enabled = true;
-
-                //BUT_SetPPMFailSafe.Enabled = true;
-                
-                EnableProgrammingControls(true);
             }
             catch (Exception ex)
             {
-                lbl_status.Text = "Error";
-                ShowRadioMessage("Error during read " + ex);
+                lbl_status.Text = (remoteRead ? "本機已讀取，遠端未讀取。" : "本機設定未讀取。") + ex.Message;
             }
-            _AlreadyInEncCheckChangedEvtHdlr = false;
-
-            UpdateSetPPMFailSafeButtons();
+            finally
+            {
+                try { if (entered && Session.Port.IsOpen) Session.PutIntoTransparentMode(); }
+                catch (Exception ex) { lbl_status.Text += " 結束通訊失敗。" + ex.Message; }
+                _AlreadyInEncCheckChangedEvtHdlr = false;
+                RestoreRadioControls();
+            }
         }
 
+        private static bool TryRadioId(string reply, out byte value)
+        {
+            var text = ReplyLine(reply);
+            bool hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            return byte.TryParse(hex ? text.Substring(2) : text,
+                hex ? NumberStyles.HexNumber : NumberStyles.Integer, CultureInfo.InvariantCulture, out value);
+        }
+
+        // Only bind values that the selected side actually returned. A missing
+        // remote must neither invalidate the local modem nor reuse an old remote.
+        private bool ReadRadioSide(RFD.RFD900.TSession session, bool remote, Uploader.Board board,
+            Dictionary<string, RFD.RFD900.TBaseSetting> ranges, out RFD.RFD900.TSettings result)
+        {
+            result = null;
+            string response = null;
+            Dictionary<string, RFD.RFD900.TBaseSetting> settings = null;
+            bool incomplete = true;
+            for (int attempt = 0; attempt < 2 && incomplete; attempt++)
+            {
+                string raw = doCommand(session.Port, remote ? "RTI5" : "ATI5", true);
+                if (!RFD.RFD900.TSession.TryParseSettingsSnapshot(raw, out var snapshot) ||
+                    snapshot.Keys.All(k => k == "FORMAT")) continue;
+                var parsed = session.GetSettings(remote, board, raw, ranges, out _);
+                if (parsed.Count < snapshot.Count) continue;
+                bool partial = session.LastSnapshotIncomplete ||
+                    (board == Uploader.Board.DEVICE_ID_HM_TRP && snapshot.ContainsKey("FORMAT") &&
+                     (!snapshot.ContainsKey("NETID") || !snapshot.ContainsKey("AIR_SPEED")));
+                if (partial && settings != null && parsed.Count <= settings.Count) continue;
+                response = raw;
+                settings = parsed;
+                incomplete = partial;
+            }
+            if (settings == null) return true;
+            var group = remote ? groupBoxRemote : groupBoxLocal;
+            var register = remote ? _RemoteLabelEditorPairs : _LocalLabelEditorPairs;
+            var extra = remote ? _RemoteExtraParams : _LocalExtraParams;
+            var banner = remote ? RTI.Text : ATI.Text;
+            var model = banner.Contains("ASYNC") ? Model.ASYNC :
+                banner.Contains("MP on") && board == Uploader.Board.DEVICE_ID_RFD900X ? Model.MULTIPOINT_X :
+                response.TrimStart().StartsWith("[") ? Model.MULTIPOINT : Model.P2P;
+            if (!remote) DisableRFD900xControls();
+            register.Reset();
+            extra.SetModel(model, settings);
+            var rows = settings.Values.OfType<RFD.RFD900.TShortSetting>()
+                .Select(s => s.Designator + ":" + s.Name + "=" + s.GetValueAsString()).ToArray();
+            bool invalid = SetUpControlsWithValues(group, remote, rows, settings);
+            var key = remote ? RAESKEY : AESKEY;
+            var level = remote ? RENCRYPTION_LEVEL : ENCRYPTION_LEVEL;
+            key.Text = settings.TryGetValue("AESKEY", out var value) ? value.GetValueAsString() : "";
+            key.Enabled = settings.ContainsKey("ENCRYPTION_LEVEL") && GetIsEncryptionEnabled(level);
+            if (!remote) btnRandom.Enabled = key.Enabled;
+            result = new RFD.RFD900.TSettings(settings);
+            return invalid || incomplete;
+        }
         void UpdateSetPPMFailSafeButtons()
         {
             BUT_SetPPMFailSafe.Enabled = GPO1_1R_COUT.Enabled && GPO1_1R_COUT.Checked;
             BUT_SetPPMFailSafeRemote.Enabled = RGPO1_1R_COUT.Enabled && RGPO1_1R_COUT.Checked;
-        }
-
-        private string Serial_ReadLine(ICommsSerial comPort)
-        {
-            var sb = new StringBuilder();
-            var Deadline = DateTime.Now.AddMilliseconds(comPort.ReadTimeout);
-
-            while (DateTime.Now < Deadline)
-            {
-                if (comPort.BytesToRead > 0)
-                {
-                    var data = (byte) comPort.ReadByte();
-                    sb.Append((char) data);
-                    if (data == '\n')
-                        break;
-                }
-            }
-
-            return sb.ToString();
-        }
-
-        /// <summary>
-        /// Send a command to the radio, wait for a response.
-        /// </summary>
-        /// <param name="comPort"></param>
-        /// <param name="cmd">The command</param>
-        /// <param name="multiLineResponce"></param>
-        /// <param name="level"></param>
-        /// <returns>The response</returns>
-        public string doCommand(ICommsSerial comPort, string cmd, bool multiLineResponce = false, int level = 0)
-        {
-            if (!comPort.IsOpen)
-                return "";
-
-            comPort.DiscardInBuffer();
-
-            lbl_status.Text = "Doing Command " + cmd;
-            log.Info("Doing Command " + cmd);
-            comPort.ReadTimeout = 1000;
-
-            comPort.Write("\r\n");
-            Serial_ReadLine(comPort);
-            Thread.Sleep(50);
-            comPort.Write(cmd + "\r\n");
-
-            comPort.ReadTimeout = 1000;
-
-            // command echo
-            var cmdecho = Serial_ReadLine(comPort);
-
-            if (cmdecho.Contains(cmd))
-            {
-                var value = "";
-
-                if (multiLineResponce)
-                {
-                    var deadline = DateTime.Now.AddMilliseconds(1000);
-                    while (comPort.BytesToRead > 0 || DateTime.Now < deadline)
-                    {
-                        try
-                        {
-                            value = value + Serial_ReadLine(comPort);
-                        }
-                        catch
-                        {
-                            value = value + comPort.ReadExisting();
-                        }
-                    }
-                }
-                else
-                {
-                    value = Serial_ReadLine(comPort);
-
-                    if (value == "" && level == 0)
-                    {
-                        return doCommand(comPort, cmd, multiLineResponce, 1);
-                    }
-                }
-
-                log.Info(value.Replace('\0', ' '));
-
-                return value;
-            }
-
-            comPort.DiscardInBuffer();
-
-            // try again
-            if (level == 0)
-                return doCommand(comPort, cmd, multiLineResponce, 1);
-
-            return "";
         }
 
         /// <summary>
@@ -2135,16 +1459,54 @@ S15: MAX_WINDOW=131
 
         private void BUT_Syncoptions_Click(object sender, EventArgs e)
         {
-            RAIR_SPEED.Text = AIR_SPEED.Text;
-            RNETID.Text = NETID.Text;
-            RECC.Checked = ECC.Checked;
-            RMAVLINK.Text = MAVLINK.Text;
-            RMIN_FREQ.Text = MIN_FREQ.Text;
-            RMAX_FREQ.Text = MAX_FREQ.Text;
-            RNUM_CHANNELS.Text = NUM_CHANNELS.Text;
-            RMAX_WINDOW.Text = MAX_WINDOW.Text;
-            RENCRYPTION_LEVEL.SelectedIndex = ENCRYPTION_LEVEL.SelectedIndex;
-            RAESKEY.Text = AESKEY.Text;
+            if (_LocalSettings == null || _RemoteSettings == null)
+            {
+                lbl_status.Text = fmtChinese ? "請先讀取本機與遠端設定。" : "Read both radios before copying.";
+                return;
+            }
+
+            // Copy by protocol value. The two radios can have different lists,
+            // labels, register numbers and optional features.
+            var skipped = new List<string>();
+            var wasUpdating = _AlreadyInEncCheckChangedEvtHdlr;
+            _AlreadyInEncCheckChangedEvtHdlr = true;
+            try
+            {
+                foreach (var name in new[] { "AIR_SPEED", "NETID", "ECC", "MAVLINK", "MIN_FREQ", "MAX_FREQ",
+                    "NUM_CHANNELS", "LBT_RSSI", "MAX_WINDOW", "MANCHESTER", "ENCRYPTION_LEVEL" })
+                {
+                    if (!_LocalSettings.Settings.ContainsKey(name)) continue;
+                    var source = FindControlInGroupBox(groupBoxLocal, name);
+                    var target = FindControlInGroupBox(groupBoxRemote, "R" + name);
+                    var value = source is ComboBox combo ? GetCBValue(combo) :
+                        source is CheckBox check && check.CheckState != CheckState.Indeterminate
+                            ? (check.Checked ? "1" : "0") : null;
+                    if (!_RemoteSettings.Settings.ContainsKey(name) || target == null ||
+                        !int.TryParse(value, out _) ||
+                        UpdateControlWithValue(target, _RemoteSettings.Settings, name, value, true))
+                    {
+                        skipped.Add(name);
+                        continue;
+                    }
+
+                    if (name == "ENCRYPTION_LEVEL")
+                    {
+                        RAESKEY.Enabled = GetIsEncryptionEnabled(RENCRYPTION_LEVEL);
+                        if (RAESKEY.Enabled)
+                        {
+                            if (string.IsNullOrWhiteSpace(AESKEY.Text)) skipped.Add("AESKEY");
+                            else RAESKEY.Text = AESKEY.Text;
+                        }
+                    }
+                }
+            }
+            finally
+            {
+                _AlreadyInEncCheckChangedEvtHdlr = wasUpdating;
+            }
+            lbl_status.Text = skipped.Count == 0
+                ? (fmtChinese ? "已複製至遠端欄位，尚未寫入。" : "Copied to remote fields. Changes are not saved.")
+                : (fmtChinese ? "尚未寫入，以下欄位未複製 " : "Not saved. Skipped ") + string.Join(", ", skipped);
         }
 
         private void linkLabel1_LinkClicked(object sender, LinkLabelLinkClickedEventArgs e)
@@ -2156,78 +1518,9 @@ red LED flashing - transmitting data
 red LED solid - in firmware update mode");
         }
 
-        void DoCommandShowErrorIfNotOK(ICommsSerial Port, string cmd, string ErrorMsg)
-        {
-            string Result = doCommand(Port, cmd);
-            if (!Result.Contains("OK"))
-            {
-                ShowRadioMessage(ErrorMsg);
-            }
-        }
-
         private void BUT_resettodefault_Click(object sender, EventArgs e)
         {
             ExecuteEmbeddedOperation(ResetRadioDefaults);
-        }
-
-        private void ResetRadioDefaults()
-        {
-            if (!ConfirmEmbeddedWrite("恢復預設", "將覆寫本機及可連線的遠端數傳設定並重新啟動數傳。")) return;
-            //EndSession();
-            var Session = GetSession();
-            if (Session == null)
-            {
-                return;
-            }
-
-            lbl_status.Text = "Connecting";
-
-            if (Session.PutIntoATCommandMode() == RFD.RFD900.TSession.TMode.AT_COMMAND)
-            {
-                // cleanup
-                if (RTI.Text != "")
-                {
-                    doCommand(Session.Port, "RT&T");
-
-                    Session.Port.DiscardInBuffer();
-
-                    lbl_status.Text = "Doing Command RTI & AT&F";
-
-                    doCommand(Session.Port, "RT&F");
-
-                    doCommand(Session.Port, "RT&W");
-
-                    lbl_status.Text = "Reset";
-
-                    doCommand(Session.Port, "RTZ");
-
-                    doCommand(Session.Port, "RT&T");
-                }
-
-                doCommand(Session.Port, "AT&T", false, 1);
-
-                Session.Port.DiscardInBuffer();
-
-                lbl_status.Text = "Doing Command ATI & AT&F";
-
-                DoCommandShowErrorIfNotOK(Session.Port, "AT&F", "Failed to reset parameters to factory defaults");
-
-                DoCommandShowErrorIfNotOK(Session.Port, "AT&W", "Failed to write parameters to EEPROM");
-
-                lbl_status.Text = "Reset";
-                doCommand(Session.Port, "ATZ");
-
-                //Session must be ended because modem rebooted.
-                Session.PutIntoATCommandModeAssumingInTransparentMode();
-            }
-            else
-            {
-                // off hook
-                Session.PutIntoTransparentMode();
-
-                lbl_status.Text = "Fail";
-                ShowRadioMessage("Failed to enter command mode.  Try power-cycling modem.");
-            }
         }
 
         void UpdateStatus(string Status)
@@ -2252,9 +1545,9 @@ red LED solid - in firmware update mode");
         void EnableConfigControls(bool Enable, bool SaveSettingsEnable)
         {
             groupBoxLocal.Enabled = SaveSettingsEnable;
-            groupBoxRemote.Enabled = SaveSettingsEnable;
-            BUT_Syncoptions.Enabled = Enable;
-            BUT_SetPPMFailSafe.Enabled = Enable;
+            groupBoxRemote.Enabled = SaveSettingsEnable && _RemoteSettings != null;
+            BUT_Syncoptions.Enabled = SaveSettingsEnable && _RemoteSettings != null;
+            BUT_SetPPMFailSafe.Enabled = SaveSettingsEnable;
             BUT_getcurrent.Enabled = Enable;
             BUT_savesettings.Enabled = SaveSettingsEnable;
             BUT_resettodefault.Enabled = Enable;
@@ -2264,7 +1557,7 @@ red LED solid - in firmware update mode");
             {
                 foreach (Control control in form.Controls)
                 {
-                    control.Enabled = false;
+                    control.Enabled = control is Label || (control is TextBox text && text.ReadOnly);
                     if (control is TextBox)
                     {
                         TextBox textBox = (TextBox)control;
@@ -2437,66 +1730,6 @@ red LED solid - in firmware update mode");
             Mavlink = 1,
         }
 
-        private void txt_aeskey_TextChanged(object sender, EventArgs e)
-        {
-            var txt = (TextBox)sender;
-
-            string item = txt.Text;
-            if (!(Regex.IsMatch(item, "^[0-9a-fA-F]+$")))
-            {
-                if(item.Length != 0)
-                    txt.Text = item.Remove(item.Length - 1, 1);
-                txt.SelectionStart = txt.Text.Length;
-            }
-        }
-
-        private void SetPPMFailSafe(string SetCmd, string SaveCmd)
-        {
-            lbl_status.Text = "Connecting";
-            RFD.RFD900.TSession Session = GetSession();
-
-            if (Session == null)
-            {
-                return;
-            }
-
-            if (Session.PutIntoATCommandMode() == RFD.RFD900.TSession.TMode.AT_COMMAND)
-            {
-                // cleanup
-                //Session.Port.DiscardInBuffer();
-                //doCommand(Session.Port, "AT&T", false, 1);
-
-                lbl_status.Text = "Doing Command";
-
-                Session.Port.DiscardInBuffer();
-                bool Result = Session.ATCClient.DoCommand(SetCmd);
-
-                Session.Port.DiscardInBuffer();
-                Session.ATCClient.DoCommand(SaveCmd);
-
-                // off hook
-                //doCommand(Session.Port, "ATO");
-
-                if (Result)
-                {
-                    lbl_status.Text = "Done";
-                }
-                else
-                {
-                    lbl_status.Text = "Fail";
-                }
-            }
-            else
-            {
-                // off hook
-                //doCommand(Session.Port, "ATO");
-
-                lbl_status.Text = "Fail";
-                ShowRadioMessage("Failed to enter command mode");
-            }
-        }
-
-
         private void BUT_SetPPMFailSafe_Click(object sender, EventArgs e)
         {
             ExecuteEmbeddedOperation(() =>
@@ -2545,7 +1778,7 @@ red LED solid - in firmware update mode");
             {
                 _Session.Dispose();
                 _Session = null;
-                GetSession();
+                return GetSession();
             }
             return _Session;
         }
@@ -2564,128 +1797,21 @@ red LED solid - in firmware update mode");
             if (EmbeddedPortProvider != null) EmbeddedPortRelease?.Invoke();
         }
 
-        bool SetSetting(string Designator, int Value, bool Remote)
-        {
-            var Session = GetSession();
+        // Selection, direct input, file import and copy only stage the new level.
+        // Send it together with the key when the user explicitly saves.
+        private bool _AlreadyInEncCheckChangedEvtHdlr;
 
-            if (Session == null)
-            {
-                return false;
-            }
-            else
-            {
-                var answer = doCommand(Session.Port, (Remote ? "RT" : "AT")+Designator+"="+Value.ToString(), false);
-                return answer.Contains("OK");
-            }
-        }
-
-        /// <summary>
-        /// Handles a change of the local encryption level check box.
-        /// </summary>
-        /// <param name="sender">ignored</param>
-        /// <param name="e">ignored</param>
         private void ENCRYPTION_LEVEL_CheckedChanged(object sender, EventArgs e)
         {
-            if (ENCRYPTION_LEVEL.Enabled)
-            {
-                EncryptionCheckChangedEvtHdlr(ENCRYPTION_LEVEL, "ATI5", "AT&E?", AESKEY, false, "ATI5");
-            }
-            btnRandom.Enabled = GetIsEncryptionEnabled(ENCRYPTION_LEVEL);
+            if (!_AlreadyInEncCheckChangedEvtHdlr && ENCRYPTION_LEVEL.Enabled)
+                AESKEY.Enabled = btnRandom.Enabled = GetIsEncryptionEnabled(ENCRYPTION_LEVEL);
         }
 
-        /// <summary>
-        /// Handles a change of the remote encryption level check box.
-        /// </summary>
-        /// <param name="sender">ignored</param>
-        /// <param name="e">ignored</param>
         private void RENCRYPTION_LEVEL_CheckedChanged(object sender, EventArgs e)
         {
-            if (RENCRYPTION_LEVEL.Enabled)
-            {
-                EncryptionCheckChangedEvtHdlr(RENCRYPTION_LEVEL, "RTI5", "RT&E?", RAESKEY, true, "RTI5");
-            }
+            if (!_AlreadyInEncCheckChangedEvtHdlr && RENCRYPTION_LEVEL.Enabled)
+                RAESKEY.Enabled = GetIsEncryptionEnabled(RENCRYPTION_LEVEL);
         }
-
-        bool _AlreadyInEncCheckChangedEvtHdlr = false;
-
-        string RemoveMultiPointLocalNodeID(string ATCReply)
-        {
-            ATCReply = ATCReply.Trim();
-
-            if ((ATCReply.Length > 1) && (ATCReply[0] == '[') && ATCReply.Contains(']'))
-            {
-                int StartIndex = ATCReply.IndexOf(']') + 1;
-
-                return ATCReply.Substring(StartIndex);
-            }
-            else
-            {
-                return ATCReply;
-            }
-        }
-
-        /// <summary>
-        /// Handles a change of an encryption level check box.
-        /// </summary>
-        /// <param name="CB">The checkbox which was changed.  Must not be null.</param>
-        /// <param name="ATCommand">The AT command to use to get the settings
-        /// from the relevant modem.  Must not be null.</param>
-        void EncryptionCheckChangedEvtHdlr(ComboBox CB, string ATCommand, string EncKeyQuery,
-            TextBox EncKeyTextBox, bool Remote, string ATI5Command)
-        {
-            if (_AlreadyInEncCheckChangedEvtHdlr)
-            {
-                return;
-            }
-            if (EmbeddedPortProvider != null)
-            {
-                // Editing/importing/copying settings is staged in the MP page.
-                // The legacy standalone handler writes immediately; do not run
-                // that path until the user explicitly confirms Save Settings.
-                EncKeyTextBox.Enabled = GetIsEncryptionEnabled(CB);
-                return;
-            }
-            _AlreadyInEncCheckChangedEvtHdlr = true;
-            try
-            {
-                //Write setting to radio now.
-                var Session = GetSession();
-
-                if (Session == null)
-                {
-                    return;
-                }
-                Session.PutIntoATCommandMode();
-                var ATI5answer = doCommand(Session.Port, ATI5Command, true);
-
-                bool Junk;
-
-                var Settings = Session.GetSettings(Remote, Session.Board, ATI5answer, null, out Junk);
-                if (Settings.ContainsKey("ENCRYPTION_LEVEL"))
-                {
-                    var Setting = Settings["ENCRYPTION_LEVEL"];
-                    if (!SetSetting(Setting.Designator, GetEncryptionLevelValue(CB), Remote))
-                    {
-                        return;
-                    }
-                }
-                else
-                {
-                    Console.WriteLine("Something wrong here");
-                }
-
-                //Read AES key back out of modem and display it.  
-                //BUT_getcurrent_Click(this, null);
-                //txt_aeskey.Text = doCommand(Session.Port, "AT&E?").Trim();
-                EncKeyTextBox.Text = RemoveMultiPointLocalNodeID(doCommand(Session.Port, EncKeyQuery).Trim()).Trim();
-                lbl_status.Text = "Done.";
-            }
-            finally
-            {
-                _AlreadyInEncCheckChangedEvtHdlr = false;
-            }
-        }
-
         /// <summary>
         /// Get a random key as a hex numeral string, with the given QTY of hex numerals.
         /// </summary>
@@ -2693,16 +1819,10 @@ red LED solid - in firmware update mode");
         /// <returns>The key.  Never null.</returns>
         string GetRandomKey(int QTYHexDigits)
         {
-            string Result = "";
-
-            System.Random R = new Random((int)(System.DateTime.Now.Ticks & 0xFFFFFFFF));
-
-            for (; QTYHexDigits > 0; QTYHexDigits--)
-            {
-                Result += (((UInt32)R.Next()) & 0xF).ToString("X1");
-            }
-
-            return Result;
+            var bytes = new byte[(QTYHexDigits + 1) / 2];
+            using (var rng = System.Security.Cryptography.RandomNumberGenerator.Create())
+                rng.GetBytes(bytes);
+            return BitConverter.ToString(bytes).Replace("-", "").Substring(0, QTYHexDigits);
         }
 
         private void btnRandom_Click(object sender, EventArgs e)
@@ -2736,9 +1856,9 @@ red LED solid - in firmware update mode");
         {
             if (S == null) { ShowRadioMessage("Please read settings first."); return; }
             //Get the settings which have changed in the GUI, and their values.
-            var Updated = GetUpdatedSettingsFromGroupBox(
-                RFDLib.Collections.Translate(S.Settings, (x) => (RFD.RFD900.TBaseSetting)x),
-                GB, Remote);
+            Dictionary<string, RFD.RFD900.TBaseSetting> Updated;
+            try { Updated = GetUpdatedSettingsFromGroupBox(S.Settings, GB, Remote); }
+            catch (FormatException ex) { ShowRadioMessage(ex.Message); return; }
 
             //Include the settings which haven't changed.
             foreach (var kvp in S.Settings)
@@ -2797,7 +1917,7 @@ red LED solid - in firmware update mode");
 
                     foreach (var kvp in x)
                     {
-                        Temp += kvp.Value.Name + " = " + kvp.Value.Value.ToString() + "\n";
+                        Temp += kvp.Value.Name + " = " + (kvp.Key == "AESKEY" ? "******" : kvp.Value.Value) + "\n";
                     }
 
                     Temp += "from " + dlgOpen.FileName + " OK";

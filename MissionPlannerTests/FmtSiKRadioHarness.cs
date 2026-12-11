@@ -82,9 +82,21 @@ internal static class FmtSiKRadioHarness
                 var session = radioType.GetMethod("GetSession", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(chinese, null);
                 Check(session == null, "host provider returning null never falls back to MP port");
                 acquisitions = 0;
-                var encryption = (ComboBox)Find(chinese, "ENCRYPTION_LEVEL");
-                radioType.GetMethod("EncryptionCheckChangedEvtHdlr", BindingFlags.NonPublic | BindingFlags.Instance)
-                    .Invoke(chinese, new object[] { encryption, "ATI5", "AT&E?", (TextBox)Find(chinese, "AESKEY"), false, "ATI5" });
+                foreach (var side in new[] { "", "R" })
+                {
+                    Find(chinese, side == "" ? "groupBoxLocal" : "groupBoxRemote").Enabled = true;
+                    var encryption = (ComboBox)Find(chinese, side + "ENCRYPTION_LEVEL");
+                    encryption.Enabled = true;
+                    var handler = radioType.GetMethod(side + "ENCRYPTION_LEVEL_CheckedChanged",
+                        BindingFlags.NonPublic | BindingFlags.Instance);
+                    foreach (var level in new[] { "1", "0" })
+                    {
+                        encryption.Text = level;
+                        handler.Invoke(chinese, new object[] { encryption, EventArgs.Empty });
+                        Check(Find(chinese, side + "AESKEY").Enabled == (level == "1"),
+                            side + "AES key editor follows the staged level " + level);
+                    }
+                }
                 Check(acquisitions == 0, "editing or importing encryption level never writes to radio");
                 var execute = radioType.GetMethod("ExecuteEmbeddedOperation", BindingFlags.Instance | BindingFlags.NonPublic);
                 bool nestedRan = false;

@@ -30,6 +30,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private readonly FlowLayoutPanel actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
         private readonly Button connect, refresh, read, help, frequency, write, resume, release, cancel;
         private P400AtClient client;
+        private string ownedPortName;
         private CancellationTokenSource cancellation;
         private bool busy;
         private List<P400Setting> settings = new List<P400Setting>();
@@ -229,13 +230,13 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             actions.Controls.Add(button); return button;
         }
 
-        private void CheckAccess()
+        private static void CheckAccess(string portName)
         {
             // Other telemetry links may stay connected; only this serial port must be available.
             var links = (MainV2.Comports?.ToArray() ?? new MAVLinkInterface[0]).Concat(new[] { MainV2.comPort });
             if (links.Any(p => p?.BaseStream?.IsOpen == true &&
-                string.Equals(p.BaseStream.PortName, ports.Text, StringComparison.OrdinalIgnoreCase)))
-                throw new InvalidOperationException(ports.Text + " 正由遙測連線使用；請釋放此埠或選擇另一個 COM。");
+                string.Equals(p.BaseStream.PortName, portName, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException(portName + " 正由遙測連線使用；請釋放此埠或選擇另一個 COM。");
         }
 
         private async Task RunAsync(Func<Task> action)
@@ -263,13 +264,36 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private async Task ConnectAsync()
         {
-            CheckAccess();
             if (ports.SelectedItem == null) throw new InvalidOperationException("請選擇 P400 DATA 序列埠。");
-            CheckAccess();
-            client = new P400AtClient(new P400SerialTransport(ports.Text, int.Parse(baud.Text)), CheckAccess);
+            string portName = ports.Text;
+            CheckAccess(portName);
+            AttachClient(portName, new P400AtClient(new P400SerialTransport(portName, int.Parse(baud.Text)),
+                () => CheckAccess(portName)));
             try { await client.EnterAsync(commandMode.Checked, cancellation.Token); }
             catch { ClosePort(false); throw; }
             await ReadAsync();
+        }
+
+        private void AttachClient(string portName, P400AtClient opened)
+        {
+            ownedPortName = portName;
+            client = opened;
+            try { FmtSerialPortHandoff.Register(portName, ReleaseForConnection); }
+            catch { ClosePort(false); throw; }
+        }
+
+        private void ReleaseForConnection()
+        {
+            if (busy) throw new InvalidOperationException(ownedPortName + " 的 P400 設定作業尚未完成，請等待完成或取消作業後再連線。");
+            try { ClosePort(false); }
+            catch
+            {
+                if (!IsDisposed) status.Text = "P400 序列埠釋放失敗，請確認連線狀態。";
+                throw;
+            }
+            finally { if (!IsDisposed) UpdateButtons(); }
+            if (!IsDisposed)
+                status.Text = "已釋放序列埠供飛行連線使用。未送出 ATA 或儲存設定，若仍在 AT 模式，請先切回 DATA。";
         }
 
         private async Task ReadAsync()
@@ -355,7 +379,14 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private void ClosePort(bool report = true)
         {
             bool hadPort = client != null;
-            client?.Dispose(); client = null; settings.Clear();
+            try { client?.Dispose(); }
+            finally
+            {
+                if (ownedPortName != null) FmtSerialPortHandoff.Unregister(ownedPortName, ReleaseForConnection);
+                ownedPortName = null;
+                client = null;
+                settings.Clear();
+            }
             if (!IsDisposed)
             {
                 grid.Rows.Clear(); rightGrid.Rows.Clear();

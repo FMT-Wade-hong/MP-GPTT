@@ -436,9 +436,9 @@ namespace MissionPlanner.FMT
                         Mode("AUTO", "任務"), Mode("RTL", "返航"));
                 case Firmwares.ArduRover:
                     return OneGroup("車／船常用模式",
-                        Mode("MANUAL", "手動"), Mode("HOLD", "保持"), Mode("STEERING", "轉向"),
+                        Mode("MANUAL", "手動"), Mode("HOLD", "保持"), Mode("STEERING", "輔助駕駛"),
                         Mode("ACRO", "特技"), Mode("GUIDED", "導引"), Mode("AUTO", "任務"),
-                        Mode("RTL", "返航"), Mode("SMART_RTL", "智慧返航"));
+                        Mode("RTL", "返航"), Mode("SMART_RTL", "循跡返航"));
                 case Firmwares.ArduSub:
                     return OneGroup("潛航器常用模式",
                         Mode("MANUAL", "手動"), Mode("STABILIZE", "自穩"), Mode("ALT_HOLD", "深度保持"),

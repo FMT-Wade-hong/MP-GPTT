@@ -54,6 +54,7 @@ try {
     while($clock.Elapsed.TotalSeconds -lt $Seconds) {
         $frames++
         foreach($hud in @($gdi,$gl)) {
+            $previousFrame=$hud.streamjpg
             if ($ExerciseFuel) {
                 # Cycle through every integer percentage and one missing reading.
                 $level = $frames % 102
@@ -62,8 +63,12 @@ try {
             $hud.roll=[single](30*[Math]::Sin($frames/30)); $hud.pitch=[single](10*[Math]::Cos($frames/30))
             $hud.heading=[single]($frames%360); $hud.alt=[single]($frames%200)
             if(($frames%10) -eq 0){$hud.Size=[Drawing.Size]::new((360+($frames%80)),(270+[int](($frames%80)*.75)))}
-            $hudType.GetField('starttime',$flags).SetValue($hud,[DateTime]::MinValue)
             $hud.Refresh()
+            if([object]::ReferenceEquals($previousFrame,$hud.streamjpg)) {
+                Start-Sleep -Milliseconds 35
+                $hud.Refresh()
+                if([object]::ReferenceEquals($previousFrame,$hud.streamjpg)){throw 'HUD returned a stale frame'}
+            }
             $snapshot=$hud.GetSnapshot()
             try {if($snapshot.Width -le 0 -or $hud.streamjpg.Length -lt 10){throw 'HUD capture did not render'}}
             finally {$snapshot.Dispose()}

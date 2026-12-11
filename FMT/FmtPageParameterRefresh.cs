@@ -93,23 +93,26 @@ namespace MissionPlanner
                 return;
             }
             var target = link.MAV;
+            var stream = link.BaseStream;
             var enabled = button.Enabled;
             try
             {
-                if (link.giveComport || link.IsParameterListLoading || link.IsLogDownloadActive || target.cs.armed)
+                if (link.giveComport || link.IsParameterListLoading || link.IsLogDownloadActive)
                 {
-                    CustomMessageBox.Show("請先上鎖並結束 LOG 下載或其他通訊作業，再重新載入全部參數。", "重新載入全部參數");
+                    CustomMessageBox.Show("請先結束 LOG 下載或其他通訊作業，再重新載入全部參數。", "重新載入全部參數");
                     return;
                 }
                 if (CustomMessageBox.Show("此操作會重新載入飛控全部參數，並顯示可取消的進度視窗。" +
                     (hasChanges ? "\r\n成功載入後將捨棄此頁尚未寫入的修改。" : "") + "\r\n是否繼續？",
                     "重新載入全部參數", MessageBoxButtons.YesNo) != (int)DialogResult.Yes) return;
                 if (MainV2.comPort != link || link.MAV != target || !link.BaseStream.IsOpen ||
-                    target.cs.armed || link.IsParameterListLoading || link.IsLogDownloadActive || link.giveComport) return;
+                    !ReferenceEquals(link.BaseStream, stream) || link.IsParameterListLoading ||
+                    link.IsLogDownloadActive || link.giveComport) return;
                 button.Enabled = false;
                 // Existing modal progress runner performs the transfer in the background.
                 link.getParamList();
-                if (page.IsDisposed || MainV2.comPort != link || link.MAV != target || !link.BaseStream.IsOpen) return;
+                if (page.IsDisposed || MainV2.comPort != link || link.MAV != target ||
+                    !ReferenceEquals(link.BaseStream, stream) || !stream.IsOpen) return;
                 if (link.LastParamListSucceeded && target.param.TotalReported > 0 &&
                     target.param.TotalReceived >= target.param.TotalReported)
                     reload();
@@ -196,6 +199,7 @@ namespace MissionPlanner
                 return;
             }
             var vehicle = link.MAV;
+            var stream = link.BaseStream;
             var oldText = button?.Text;
             EditorLock editors = null;
             bool refreshing = false;
@@ -210,9 +214,9 @@ namespace MissionPlanner
                     var names = requested.Where(name => !string.IsNullOrWhiteSpace(name) &&
                             (allowUnloaded || vehicle.param.ContainsKey(name)))
                         .Distinct(StringComparer.Ordinal).ToArray();
-                    if (link.giveComport || link.IsParameterListLoading || link.IsLogDownloadActive || vehicle.cs.armed)
+                    if (link.giveComport || link.IsParameterListLoading || link.IsLogDownloadActive)
                     {
-                        CustomMessageBox.Show("飛控已解鎖或連線正在處理其他作業（例如下載 LOG）；請結束後再更新。", "更新當頁參數");
+                        CustomMessageBox.Show("連線正在處理其他作業（例如下載 LOG），請結束後再更新。", "更新當頁參數");
                         return;
                     }
                     if (names.Length == 0)
@@ -226,7 +230,7 @@ namespace MissionPlanner
                     refreshing = true;
                     if (button != null) button.Text = "讀取當頁中…";
                     Func<bool> current = () => MainV2.comPort == link && link.MAV == vehicle &&
-                        link.BaseStream.IsOpen && !vehicle.cs.armed;
+                        ReferenceEquals(link.BaseStream, stream) && stream.IsOpen;
                     var progress = new Progress<int>(done =>
                     {
                         if (refreshing && !page.IsDisposed && !source.IsCancellationRequested && button != null)
@@ -270,7 +274,7 @@ namespace MissionPlanner
             for (int i = 0; i < names.Length; i++)
             {
                 cancellation.ThrowIfCancellationRequested();
-                if (!current()) throw new InvalidOperationException("連線、機體或解鎖狀態已變更。");
+                if (!current()) throw new InvalidOperationException("連線或機體已變更。");
                 if (elapsed.Elapsed > TimeSpan.FromMinutes(2))
                     throw new TimeoutException("更新已超過 2 分鐘，請縮小顯示範圍再試。");
                 // Stop at the first timeout. The transport's bounded retry remains in effect.

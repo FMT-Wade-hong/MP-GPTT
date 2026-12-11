@@ -1,6 +1,9 @@
 param([string]$Directory = 'bin/Local124/net461', [string]$Version = '')
 $ErrorActionPreference = 'Stop'
 if (!$Version) { $Version = (Get-Content "$PSScriptRoot/VERSION" -Raw).Trim() }
+[void][Reflection.Assembly]::LoadFrom((Resolve-Path "$Directory/MissionPlanner.Utilities.dll").Path)
+# Constructing the login form loads remembered credentials. Use an empty per-run profile.
+[MissionPlanner.Utilities.Settings]::CustomUserDataDirectory = Join-Path ([IO.Path]::GetTempPath()) ('fmt-version-' + [Guid]::NewGuid().ToString('N'))
 . "$PSScriptRoot/Test-RoverChinese.ps1" -Directory $Directory
 $info = (Get-Item "$Directory/FMTPlanner.exe").VersionInfo
 if ($info.FileVersion -ne "$Version.0" -or $info.ProductVersion -ne "V$Version") { throw 'EXE version mismatch' }

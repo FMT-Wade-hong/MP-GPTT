@@ -6,8 +6,6 @@ using MissionPlanner.Mavlink;
 using MissionPlanner.Utilities;
 using Newtonsoft.Json;
 using System;
-using System.Collections;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -24,7 +22,7 @@ using Timer = System.Timers.Timer;
 
 namespace MissionPlanner
 {
-    public class MAVLinkInterface : MAVLink, IDisposable, IMAVLinkInterface, IMAVLinkInterfaceLogRead
+    public partial class MAVLinkInterface : MAVLink, IDisposable, IMAVLinkInterface, IMAVLinkInterfaceLogRead
     {
         private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         private ICommsSerial _baseStream;
@@ -655,11 +653,13 @@ namespace MissionPlanner
 
             try
             {
-                if (BaseStream != null && BaseStream.IsOpen)
-                    BaseStream.Close();
+                var stream = BaseStream;
+                if (stream is SerialPort || stream?.IsOpen == true)
+                    stream.Close();
             }
-            catch
+            catch (Exception ex)
             {
+                log.Warn("Could not close the connection", ex);
             }
 
             try
@@ -754,18 +754,19 @@ namespace MissionPlanner
             bool hbseen = false;
             Timer countDown = null;
             System.ComponentModel.PropertyChangedEventHandler cancelConnect = null;
-            var udpConnecting = BaseStream as UdpSerial;
+            var connectingStream = BaseStream;
+            var udpConnecting = connectingStream as UdpSerial;
 
             try
             {
                 ThrowIfConnectCancelled(PRsender);
-                if (BaseStream is SerialPort)
+                if (connectingStream is SerialPort)
                     WaitForConnectSettle(PRsender, 1000);
-                BaseStream.ReadBufferSize = 16 * 1024;
+                connectingStream.ReadBufferSize = 16 * 1024;
 
                 lock (writelock) // so we dont have random traffic
                 {
-                    log.Info("Open port with " + BaseStream.PortName + " " + BaseStream.BaudRate);
+                    log.Info("Open port with " + connectingStream.PortName + " " + connectingStream.BaudRate);
 
                     if (udpConnecting != null)
                     {
@@ -777,14 +778,15 @@ namespace MissionPlanner
                         PRsender.doWorkArgs.CancelRequestChanged += cancelConnect;
                     }
 
+                    OpenConnectionStream(connectingStream, PRsender);
                     ThrowIfConnectCancelled(PRsender);
-                    BaseStream.Open();
-                    ThrowIfConnectCancelled(PRsender);
+                    if (!ReferenceEquals(connectingStream, BaseStream))
+                        throw new OperationCanceledException("連線目標已變更。");
 
-                    BaseStream.DiscardInBuffer();
+                    connectingStream.DiscardInBuffer();
 
                     // other boards seem to have issues if there is no delay? posible bootloader timeout issue
-                    if (BaseStream is SerialPort)
+                    if (connectingStream is SerialPort)
                     {
                         log.Debug("SerialPort Sleep 2");
                         WaitForConnectSettle(PRsender, 1000);
@@ -812,12 +814,14 @@ namespace MissionPlanner
 
                 while (true)
                 {
+                    if (!ReferenceEquals(connectingStream, BaseStream))
+                        throw new OperationCanceledException("連線目標已變更。");
                     if (PRsender.doWorkArgs.CancelRequested)
                     {
                         PRsender.doWorkArgs.CancelAcknowledged = true;
                         countDown.Stop();
-                        if (BaseStream.IsOpen)
-                            BaseStream.Close();
+                        if (connectingStream.IsOpen)
+                            connectingStream.Close();
                         giveComport = false;
                         return;
                     }
@@ -983,8 +987,8 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
                 if (frmProgressReporter.doWorkArgs.CancelAcknowledged == true)
                 {
                     giveComport = false;
-                    if (BaseStream.IsOpen)
-                        BaseStream.Close();
+                    if (connectingStream.IsOpen)
+                        connectingStream.Close();
                     return;
                 }
             }
@@ -992,13 +996,14 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             {
                 try
                 {
-                    BaseStream.Close();
+                    connectingStream.Close();
                 }
-                catch
+                catch (Exception closeError)
                 {
+                    log.Warn("Closing failed connection", closeError);
                 }
 
-                giveComport = false;
+                if (ReferenceEquals(connectingStream, BaseStream)) giveComport = false;
                 if (PRsender.doWorkArgs.CancelRequested)
                 {
                     PRsender.doWorkArgs.CancelAcknowledged = true;
@@ -1324,6 +1329,12 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
         public void generatePacket(int messageType, object indata, int sysid, int compid, bool forcemavlink2 = false,
             bool forcesigning = false)
         {
+            GeneratePacketCore(messageType, indata, sysid, compid, forcemavlink2, forcesigning, null);
+        }
+
+        private void GeneratePacketCore(int messageType, object indata, int sysid, int compid, bool forcemavlink2,
+            bool forcesigning, ICommsSerial expectedStream)
+        {
             if (BaseStream == null || !BaseStream.IsOpen)
             {
                 return;
@@ -1504,9 +1515,13 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
                     }
                 }
 
-                if (BaseStream.IsOpen)
+                // A queued request must never follow a port change onto another connection.
+                var destination = expectedStream ?? BaseStream;
+                if (expectedStream != null && (!ReferenceEquals(destination, BaseStream) || !destination.IsOpen))
+                    throw new IOException("Connection changed.");
+                if (destination.IsOpen)
                 {
-                    BaseStream.Write(packet, 0, i);
+                    destination.Write(packet, 0, i);
                     _bytesSentSubj.OnNext(i);
                 }
 
@@ -1706,18 +1721,36 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             return setParamCheckedAsync(sysid, compid, paramname, value, force, null);
         }
 
+        public static bool IsVehicleSystemIdParameter(string name)
+        {
+            return name == "MAV_SYSID" || name == "SYSID_THISMAV";
+        }
+
+        private bool HasKnownSource(byte sysid, byte compid)
+        {
+            if (!MAVlist.Contains(sysid, compid)) return false;
+            // The indexer also creates empty, hidden entries during discovery.
+            var source = MAVlist[sysid, compid];
+            return MAVlist.Contains(sysid, compid, false) || source.lastvalidpacket != DateTime.MinValue ||
+                source.param.Count != 0;
+        }
+
         public async Task<bool> setParamCheckedAsync(byte sysid, byte compid, string paramname, double value,
             bool force, Func<bool> canContinue)
         {
             if (canContinue != null && !canContinue()) throw new OperationCanceledException("Parameter write cancelled");
-            if (!MAVlist[sysid, compid].param.ContainsKey(paramname))
+            var stream = BaseStream;
+            var vehicle = MAVlist[sysid, compid];
+            var param = vehicle.param[paramname];
+            if (param == null)
             {
                 log.Warn("Trying to set Param that doesnt exist " + paramname + "=" + value);
                 return false;
             }
 
-            MAVLinkParam param = MAVlist[sysid, compid].param[paramname];
-            if (param.Value == value && !force)
+            bool systemId = IsVehicleSystemIdParameter(paramname);
+            bool changingId = systemId && sysid != value;
+            if (param.Value == value && !force && !changingId)
             {
                 log.Warn("setParam " + paramname + " not modified as same");
                 return true;
@@ -1728,15 +1761,16 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             {
                 target_system = sysid,
                 target_component = compid,
-                param_type = (byte) MAVlist[sysid, compid].param_types[paramname]
+                param_type = (byte) vehicle.param_types[paramname]
             };
 
             char[] temp = paramname.ToCharArray();
 
             Array.Resize(ref temp, 16);
             req.param_id = temp.ToByteArray();
-            if ((MAVlist[sysid, compid].cs.capabilities & (uint) MAV_PROTOCOL_CAPABILITY.PARAM_FLOAT) > 0 ||
-                MAVlist[sysid, compid].apname == MAV_AUTOPILOT.ARDUPILOTMEGA)
+            bool numeric = (vehicle.cs.capabilities & (uint) MAV_PROTOCOL_CAPABILITY.PARAM_FLOAT) > 0 ||
+                vehicle.apname == MAV_AUTOPILOT.ARDUPILOTMEGA;
+            if (numeric)
             {
                 // Integer masks must not silently lose low bits on the numeric REAL32 path.
                 // Byte-wise integer encoding (the branch below) keeps all 32 bits intact.
@@ -1749,100 +1783,127 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             else
             {
                 req.param_value = new MAVLinkParam(paramname, value,
-                    (MAV_PARAM_TYPE) MAVlist[sysid, compid].param_types[paramname]).float_value;
+                    (MAV_PARAM_TYPE) req.param_type).float_value;
             }
 
-            int currentparamcount = MAVlist[sysid, compid].param.Count;
-
+            // ArduPilot can send the PARAM_VALUE from the new address, even before its first heartbeat.
+            // Limit the second listener to this change, never a broadcast or another known vehicle.
+            byte newId = changingId && value >= 1 && value <= byte.MaxValue && value == Math.Truncate(value)
+                ? (byte)value : (byte)0;
+            bool listenOnNewId = newId != 0 && !HasKnownSource(newId, compid);
+            bool waiting = false;
             bool complete = false;
-
-            var sub1 = SubscribeToPacketType(MAVLINK_MSG_ID.PARAM_VALUE, buffer =>
+            string mismatch = null;
+            Func<MAVLinkMessage, bool> receive = buffer =>
             {
-                if (buffer.msgid == (byte) MAVLINK_MSG_ID.PARAM_VALUE && buffer.sysid == req.target_system &&
-                    buffer.compid == req.target_component)
+                if (!Volatile.Read(ref waiting) || Volatile.Read(ref complete) || !ReferenceEquals(stream, BaseStream) ||
+                    buffer.compid != compid || (buffer.sysid != sysid && (!listenOnNewId || buffer.sysid != newId)))
+                    return true;
+                var par = buffer.ToStructure<mavlink_param_value_t>();
+                int end = Array.IndexOf(par.param_id, (byte)0);
+                if (Encoding.UTF8.GetString(par.param_id, 0, end < 0 ? par.param_id.Length : end) != paramname)
+                    return true;
+                if (systemId && par.param_type != req.param_type)
                 {
-                    mavlink_param_value_t par = buffer.ToStructure<mavlink_param_value_t>();
-
-                    string st = Encoding.UTF8.GetString(par.param_id);
-
-                    int pos = st.IndexOf('\0');
-
-                    if (pos != -1)
+                    // The stream decoder runs before subscriptions. A malformed echo must not
+                    // change the type used to encode a subsequent attempt on the original vehicle.
+                    if (buffer.sysid == sysid)
                     {
-                        st = st.Substring(0, pos);
+                        vehicle.param_types[paramname] = (MAV_PARAM_TYPE)req.param_type;
+                        vehicle.param[paramname] = param;
                     }
-
-                    if (st != paramname)
-                    {
-                        log.InfoFormat("MAVLINK bad param response - {0} vs {1}", paramname, st);
-                        return true;
-                    }
-
-                    if (MAVlist[sysid, compid].apname == MAV_AUTOPILOT.ARDUPILOTMEGA)
-                    {
-                        var offset = Marshal.OffsetOf(typeof(mavlink_param_value_t), "param_value");
-                        MAVlist[sysid, compid].param[st] = new MAVLinkParam(st, BitConverter.GetBytes(par.param_value),
-                            MAV_PARAM_TYPE.REAL32, (MAV_PARAM_TYPE) par.param_type, param.default_value);
-                    }
-                    else
-                    {
-                        var offset = Marshal.OffsetOf(typeof(mavlink_param_value_t), "param_value");
-                        MAVlist[sysid, compid].param[st] = new MAVLinkParam(st, BitConverter.GetBytes(par.param_value),
-                            (MAV_PARAM_TYPE) par.param_type, (MAV_PARAM_TYPE) par.param_type);
-                    }
-
-                    log.Info("setParam gotback " + st + " : " + MAVlist[sysid, compid].param[st]);
-
-                    lastparamset = DateTime.UtcNow;
-
-                    // check if enabeling this param has added subparams, queue on gui thread
-                    if (currentparamcount < par.param_count)
-                    {
-                        /*
-                        MainV2.instance.BeginInvoke((Action) delegate
-                        {
-                            Loading.ShowLoading(String.Format(Strings.ParamRefreshRequired, currentparamcount,
-                                par.param_count));
-                        });
-                        */
-                    }
-
-                    complete = true;
+                    return true;
                 }
-
+                var type = (MAV_PARAM_TYPE)par.param_type;
+                var wireType = numeric ? MAV_PARAM_TYPE.REAL32 : type;
+                var bytes = BitConverter.GetBytes(par.param_value);
+                var actual = new MAVLinkParam(paramname, bytes, wireType, type, param.default_value);
+                if (systemId && actual.Value != value)
+                {
+                    if (buffer.sysid == sysid)
+                        Volatile.Write(ref mismatch, $"原系統 {sysid} 回覆 {paramname} = {actual.Value}，要求值為 {value}。");
+                    return true;
+                }
+                if (buffer.sysid != sysid)
+                {
+                    var source = MAVlist[newId, compid];
+                    if (vehicle.signing && (buffer.sig == null || vehicle.signingKey == null ||
+                        source.signingKey == null || !vehicle.signingKey.SequenceEqual(source.signingKey))) return true;
+                    // Before HEARTBEAT the generic decoder may have assumed byte-wise integer encoding.
+                    // Correct just this reply. Do not retarget the link or share the two parameter tables.
+                    source.param[paramname] = new MAVLinkParam(paramname, bytes, wireType, type);
+                }
+                vehicle.param[paramname] = actual;
+                lastparamset = DateTime.UtcNow;
+                log.InfoFormat("setParam {0} returned {1} from {2}/{3}", paramname, actual, buffer.sysid, compid);
+                Volatile.Write(ref complete, true);
                 return true;
-            }, sysid, compid);
+            };
 
+            var sub1 = SubscribeToPacketType(MAVLINK_MSG_ID.PARAM_VALUE, receive, sysid, compid);
+            int? sub2 = null;
+            bool claimed = false;
             try
             {
+                if (listenOnNewId)
+                    sub2 = SubscribeToPacketType(MAVLINK_MSG_ID.PARAM_VALUE, receive, newId, compid);
                 if (canContinue != null && !canContinue()) throw new OperationCanceledException("Parameter write cancelled");
+                if (ReadOnly) throw new InvalidOperationException("目前連線為唯讀，未送出參數。");
+                if (stream == null || !stream.IsOpen) throw new IOException("連線已中斷，未送出參數。");
                 giveComport = true;
-                generatePacket((byte) MAVLINK_MSG_ID.PARAM_SET, req, sysid, compid);
+                claimed = true;
+                Volatile.Write(ref waiting, true);
+                GeneratePacketCore((byte) MAVLINK_MSG_ID.PARAM_SET, req, sysid, compid, false, false, stream);
 
                 log.InfoFormat("setParam '{0}' = '{1}' sysid {2} compid {3}", paramname, value, sysid,
                     compid);
 
-                DateTime start = DateTime.Now;
-                int retrys = 3;
+                var elapsed = Stopwatch.StartNew();
+                int retries = 3;
+                bool requestedReadback = false;
                 while (true)
                 {
                     if (canContinue != null && !canContinue()) throw new OperationCanceledException("Parameter write cancelled");
-                    if (complete)
+                    if (!ReferenceEquals(stream, BaseStream) || !stream.IsOpen)
+                        throw new IOException("連線已變更，無法確認參數寫入結果。");
+                    if (Volatile.Read(ref complete))
                         return true;
 
-                    if (!(start.AddMilliseconds(700) > DateTime.Now))
+                    if (elapsed.ElapsedMilliseconds >= 700)
                     {
-                        if (retrys > 0)
+                        if (changingId)
                         {
-                            log.Info("setParam Retry " + retrys);
-                            if (canContinue != null && !canContinue()) throw new OperationCanceledException("Parameter write cancelled");
-                            generatePacket((byte) MAVLINK_MSG_ID.PARAM_SET, req, sysid, compid);
-                            start = DateTime.Now;
-                            retrys--;
-                            continue;
+                            // A lost echo may mean the old address no longer belongs to this vehicle.
+                            // Ask once, using the original link's framing/signing, and never repeat the write.
+                            if (listenOnNewId && !requestedReadback)
+                            {
+                                var read = new mavlink_param_request_read_t
+                                {
+                                    target_system = newId, target_component = compid,
+                                    param_index = -1, param_id = req.param_id
+                                };
+                                GeneratePacketCore((byte)MAVLINK_MSG_ID.PARAM_REQUEST_READ, read, sysid, compid,
+                                    false, false, stream);
+                                requestedReadback = true;
+                            }
+                            if (elapsed.ElapsedMilliseconds >= 2800)
+                            {
+                                var reason = Volatile.Read(ref mismatch) ??
+                                    (newId != 0 && !listenOnNewId
+                                        ? $"連線上已有系統 {newId}，無法辨識變更後的回覆。"
+                                        : $"未收到 {paramname} 從 {sysid} 改為 {value} 的相符回覆。");
+                                throw new TimeoutException(reason + "請重新連線確認系統編號。");
+                            }
                         }
-
-                        throw new TimeoutException("Timeout on read - setParam " + paramname);
+                        else
+                        {
+                            if (retries == 0) throw new TimeoutException("Timeout on read - setParam " + paramname);
+                            log.Info("setParam Retry " + retries);
+                            if (canContinue != null && !canContinue()) throw new OperationCanceledException("Parameter write cancelled");
+                            GeneratePacketCore((byte) MAVLINK_MSG_ID.PARAM_SET, req, sysid, compid, false, false, stream);
+                            elapsed.Restart();
+                            retries--;
+                        }
                     }
 
                     await readPacketAsync().ConfigureAwait(false);
@@ -1850,8 +1911,10 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             }
             finally
             {
-                giveComport = false;
+                Volatile.Write(ref waiting, false);
+                if (sub2.HasValue) UnSubscribeToPacketType(sub2.Value);
                 UnSubscribeToPacketType(sub1);
+                if (claimed) giveComport = false;
             }
         }
 
@@ -6060,250 +6123,6 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             return new FileStream(await GetLog(MAV.sysid, MAV.compid, no), FileMode.Open, FileAccess.ReadWrite);
         }
 
-        public async Task<string> GetLog(byte sysid, byte compid, ushort no)
-        {
-            Interlocked.Increment(ref activeLogDownloads);
-            try { return await GetLogCore(sysid, compid, no).ConfigureAwait(false); }
-            finally { Interlocked.Decrement(ref activeLogDownloads); }
-        }
-
-        private int activeLogDownloads;
-        public bool IsLogDownloadActive => Volatile.Read(ref activeLogDownloads) != 0;
-
-        private async Task<string> GetLogCore(byte sysid, byte compid, ushort no)
-        {
-            var filename = Path.GetTempFileName();
-            using (FileStream ms = new FileStream(filename, FileMode.Create, FileAccess.ReadWrite))
-            {
-                Hashtable set = new Hashtable();
-
-                giveComport = false;
-                MAVLinkMessage buffer = MAVLinkMessage.Invalid;
-
-                if (Progress != null)
-                {
-                    Progress((int) 0, "");
-                }
-
-                uint totallength = 0;
-                uint ofs = 0;
-                uint bps = 0;
-                DateTime bpstimer = DateTime.Now;
-
-                ConcurrentQueue<MAVLinkMessage> queue = new ConcurrentQueue<MAVLinkMessage>();
-                EventHandler<MAVLinkMessage> handler = (sender, msg) =>
-                {
-                    queue.Enqueue(msg);
-                };
-                OnPacketReceived += handler;
-
-                _OnPacketReceived.GetInvocationList().ForEach(a => log.Info(a.GetMethodInfo().ToJSON()));
-                
-
-                mavlink_log_request_data_t req = new mavlink_log_request_data_t();
-
-                req.target_component = compid;
-                req.target_system = sysid;
-                req.id = no;
-                req.ofs = ofs;
-                // entire log
-                req.count = 0xFFFFFFFF;
-
-                // request point
-                generatePacket((byte) MAVLINK_MSG_ID.LOG_REQUEST_DATA, req);
-
-                DateTime start = DateTime.Now;
-                int retrys = 3;
-
-
-                while (true)
-                {
-                    if (!(start.AddMilliseconds(3000) > DateTime.Now))
-                    {
-                        if (retrys > 0)
-                        {
-                            log.Info("GetLog Retry " + retrys + " - giv com " + giveComport);
-                            generatePacket((byte) MAVLINK_MSG_ID.LOG_REQUEST_DATA, req);
-                            start = DateTime.Now;
-                            retrys--;
-                            continue;
-                        }
-
-                        giveComport = false;
-                        OnPacketReceived -= handler;
-                        throw new TimeoutException("Timeout on read - GetLog");
-                    }
-
-                    var start1 = DateTime.Now;
-                    if (!queue.TryDequeue(out buffer))
-                    {
-                        Thread.Sleep(10);
-                        buffer = MAVLinkMessage.Invalid;
-                    }
-                    var end = DateTime.Now - start1;
-                    var lapse = end.TotalMilliseconds;
-                    //Console.WriteLine("readPacketAsync: " + lapse);
-                    if (buffer.Length > 5)
-                    {
-                        if (buffer.msgid == (byte) MAVLINK_MSG_ID.LOG_DATA && buffer.sysid == req.target_system &&
-                            buffer.compid == req.target_component)
-                        {
-                            var data = buffer.ToStructure<mavlink_log_data_t>();
-
-                            if (data.id != no)
-                                continue;
-
-                            // reset retrys
-                            retrys = 3;
-                            start = DateTime.Now;
-
-                            bps += data.count;
-
-                            // record what we have received
-                            set[(data.ofs / 90).ToString()] = 1;
-
-                            if (ms.Position != data.ofs)
-                                ms.Seek((long) data.ofs, SeekOrigin.Begin);
-                            ms.Write(data.data, 0, data.count);
-
-                            // update new start point
-                            req.ofs = data.ofs + data.count;
-
-                            if (bpstimer.Second != DateTime.Now.Second)
-                            {
-                                if (Progress != null)
-                                {
-                                    Progress((int) req.ofs, "");
-                                }
-
-                                //Console.WriteLine("log dl bps: " + bps.ToString());
-                                bpstimer = DateTime.Now;
-                                bps = 0;
-                            }
-
-                            // if data is less than max packet size or 0 > exit
-                            if (data.count < 90 || data.count == 0)
-                            {
-                                totallength = data.ofs + data.count;
-                                log.Info("start fillin len " + totallength + " count " + set.Count + " datalen " +
-                                         data.count);
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                log.Info("set count " + set.Count);
-                log.Info("count total " + ((totallength) / 90 + 1));
-                log.Info("totallength " + totallength);
-                log.Info("current length " + ms.Length);
-
-                while (true && ((BaseStream != null && BaseStream.IsOpen) || logreadmode))
-                {
-                    if (totallength == ms.Length && set.Count >= ((totallength) / 90 + 1))
-                    {
-                        giveComport = false;
-                        OnPacketReceived -= handler;
-                        return filename;
-                    }
-
-                    if (!(start.AddMilliseconds(500) > DateTime.Now))
-                    {
-                        for (int a = 0; a < ((totallength) / 90 + 1); a++)
-                        {
-                            if (!set.ContainsKey(a.ToString()))
-                            {
-                                // request large chunk if they are back to back
-                                uint bytereq = 90;
-                                int b = a + 1;
-                                while (!set.ContainsKey(b.ToString()))
-                                {
-                                    bytereq += 90;
-                                    b++;
-                                }
-
-                                req.ofs = (uint) (a * 90);
-                                req.count = bytereq;
-                                log.Info("req missing " + req.ofs + " bytes " + req.count + " got " + set.Count + "/" +
-                                         ((totallength) / 90 + 1));
-                                generatePacket((byte) MAVLINK_MSG_ID.LOG_REQUEST_DATA, req);
-                                start = DateTime.Now;
-                                break;
-                            }
-                        }
-                    }
-
-                    if (!queue.TryDequeue(out buffer))
-                    {
-                        Thread.Sleep(10);
-                        buffer = MAVLinkMessage.Invalid;
-                    }
-                    if (buffer.Length > 5)
-                    {
-                        if (buffer.msgid == (byte) MAVLINK_MSG_ID.LOG_DATA && buffer.sysid == req.target_system &&
-                            buffer.compid == req.target_component)
-                        {
-                            var data = buffer.ToStructure<mavlink_log_data_t>();
-
-                            if (data.id != no)
-                                continue;
-
-                            // reset retrys
-                            retrys = 3;
-                            start = DateTime.Now;
-
-                            bps += data.count;
-
-                            // record what we have received
-                            set[(data.ofs / 90).ToString()] = 1;
-
-                            ms.Seek((long) data.ofs, SeekOrigin.Begin);
-                            ms.Write(data.data, 0, data.count);
-
-                            // update new start point
-                            req.ofs = data.ofs + data.count;
-
-                            if (bpstimer.Second != DateTime.Now.Second)
-                            {
-                                if (Progress != null)
-                                {
-                                    Progress((int) req.ofs, "");
-                                }
-
-                                //Console.WriteLine("log dl bps: " + bps.ToString());
-                                bpstimer = DateTime.Now;
-                                bps = 0;
-                            }
-
-                            // check if we have next set and invalidate to request next packets
-                            if (set.ContainsKey(((data.ofs / 90) + 1).ToString()))
-                            {
-                                start = DateTime.MinValue;
-                            }
-
-                            // if data is less than max packet size or 0 > exit
-                            if (data.count < 90 || data.count == 0)
-                            {
-                                continue;
-                            }
-                        }
-                    }
-                }
-
-                OnPacketReceived -= handler;
-                throw new Exception("Failed to get log");
-            }
-        }
-
-        [Obsolete]
-        public List<mavlink_log_entry_t> GetLogList()
-        {
-            List<mavlink_log_entry_t> ans = new List<mavlink_log_entry_t>();
-
-            return GetLogEntry(0, ushort.MaxValue).AwaitSync().Values
-                .OrderBy(a => a.id).ToList();
-        }
-
         [Obsolete]
         public void GetMountStatus()
         {
@@ -6312,91 +6131,6 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             req.target_system = MAV.sysid;
 
             generatePacket((byte) MAVLINK_MSG_ID.MOUNT_STATUS, req);
-        }
-
-        [Obsolete]
-        public async Task<Dictionary<ushort, mavlink_log_entry_t>> GetLogEntry(ushort startno = 0,
-            ushort endno = ushort.MaxValue)
-        {
-            giveComport = true;
-            MAVLinkMessage buffer;
-
-            Dictionary<ushort, mavlink_log_entry_t> ans = new Dictionary<ushort, mavlink_log_entry_t>();
-
-            mavlink_log_request_list_t req = new mavlink_log_request_list_t();
-
-            req.target_component = MAV.compid;
-            req.target_system = MAV.sysid;
-            req.start = startno;
-            req.end = endno;
-
-            log.Info("GetLogEntry " + startno + "-" + endno);
-
-            // request point
-            generatePacket((byte) MAVLINK_MSG_ID.LOG_REQUEST_LIST, req);
-
-            DateTime start = DateTime.Now;
-            int retrys = 4;
-
-            while (true)
-            {
-                if (!(start.AddMilliseconds(5000) > DateTime.Now))
-                {
-                    if (retrys > 0)
-                    {
-                        req.start = startno;
-                        req.end = endno;
-                        log.Info("GetLogEntry Retry " + retrys + " - giv com " + giveComport);
-                        generatePacket((byte) MAVLINK_MSG_ID.LOG_REQUEST_LIST, req);
-                        start = DateTime.Now;
-                        retrys--;
-                        continue;
-                    }
-
-                    giveComport = false;
-                    throw new TimeoutException("Timeout on read - GetLogEntry");
-                }
-
-                buffer = await readPacketAsync().ConfigureAwait(false);
-                if (buffer.Length > 5)
-                {
-                    if (buffer.msgid == (byte) MAVLINK_MSG_ID.LOG_ENTRY && buffer.sysid == req.target_system &&
-                        buffer.compid == req.target_component)
-                    {
-                        var loge = buffer.ToStructure<mavlink_log_entry_t>();
-
-                        if (loge.id >= startno && loge.id <= endno)
-                        {
-                            if (loge.num_logs == 0 && loge.last_log_num == 0)
-                            {
-                                giveComport = false;
-                                return ans;
-                            }
-
-                            // reset timeout
-                            start = DateTime.Now;
-                            // add the log to our answer
-                            ans[loge.id] = loge;
-                            // set the startno to our new min
-                            startno = (ushort) Math.Min(ans.Keys.Min() + 1, loge.id);
-                            // set the end number to logmax
-                            endno = loge.last_log_num;
-                            if (ans.Count >= loge.num_logs)
-                            {
-                                giveComport = false;
-                                return ans;
-                            }
-                        }
-                    }
-
-                    if (buffer.msgid == (byte) MAVLINK_MSG_ID.LOG_DATA && buffer.sysid == req.target_system &&
-                        buffer.compid == req.target_component)
-                    {
-                        giveComport = false;
-                        throw new Exception("Existing log download already in progress.");
-                    }
-                }
-            }
         }
 
         [Obsolete]

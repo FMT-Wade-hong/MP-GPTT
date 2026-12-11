@@ -1451,8 +1451,15 @@ namespace MissionPlanner
                 if (speechEngine != null) // cancel all pending speech
                     speechEngine.SpeakAsyncCancelAll();
 
-                comPort.BaseStream.DtrEnable = false;
-                comPort.Close();
+            }
+            catch (Exception ex)
+            {
+                log.Warn("Stopping speech during disconnect", ex);
+            }
+
+            try
+            {
+                FmtSerialPortHandoff.Disconnect(comPort);
             }
             catch (Exception ex)
             {
@@ -1504,6 +1511,23 @@ namespace MissionPlanner
 
         public void doConnect(MAVLinkInterface comPort, string portname, string baud, bool getparams = true, bool showui = true)
         {
+            if (SerialPort.IsWindowsComPort(portname))
+            {
+                try
+                {
+                    Action prepare = () => FmtSerialPortHandoff.Prepare(portname,
+                        Comports.ToArray().Concat(new[] { MainV2.comPort, comPort }));
+                    if (InvokeRequired) Invoke(prepare);
+                    else prepare();
+                }
+                catch (Exception ex)
+                {
+                    log.Warn("Could not release " + portname, ex);
+                    if (showui) CustomMessageBox.Show(ex.GetBaseException().Message, "序列埠 " + portname);
+                    return;
+                }
+            }
+
             var timeSyncGeneration = FmtConnectionTimeSync.Begin(comPort);
             bool skipconnectcheck = false;
             log.Info($"We are connecting to {portname} {baud}");
@@ -1545,32 +1569,32 @@ namespace MissionPlanner
                     _connectionControl.CMB_serialport.Text = "UDPCl";
                     break;
                 case "AUTO":
-                    // do autoscan
-                    Comms.CommsSerialScan.Scan(true);
-                    DateTime deadline = DateTime.Now.AddSeconds(50);
-                    ProgressReporterDialogue prd = new ProgressReporterDialogue();
-                    prd.UpdateProgressAndStatus(-1, "Waiting for ports");
-                    prd.DoWork += sender =>
+                    CommsSerialScan.Scan(true);
+                    var scanTime = Stopwatch.StartNew();
+                    using (var prd = new ProgressReporterDialogue())
                     {
-                        while (Comms.CommsSerialScan.foundport == false || Comms.CommsSerialScan.run == 1)
+                        prd.UpdateProgressAndStatus(-1, "正在搜尋序列埠…");
+                        prd.DoWork += sender =>
                         {
-                            System.Threading.Thread.Sleep(500);
-                            Console.WriteLine("wait for port " + CommsSerialScan.foundport + " or " +
-                                              CommsSerialScan.run);
+                            while (CommsSerialScan.run != 0 && !sender.doWorkArgs.CancelRequested &&
+                                scanTime.Elapsed < TimeSpan.FromSeconds(50))
+                                Thread.Sleep(50);
                             if (sender.doWorkArgs.CancelRequested)
                             {
+                                CommsSerialScan.Cancel();
                                 sender.doWorkArgs.CancelAcknowledged = true;
                                 return;
                             }
-
-                            if (DateTime.Now > deadline)
+                            if (CommsSerialScan.run != 0 || !CommsSerialScan.foundport)
                             {
-                                _connectionControl.IsConnected(false);
-                                throw new Exception(Strings.Timeout);
+                                bool timeout = CommsSerialScan.run != 0;
+                                CommsSerialScan.Cancel();
+                                sender.doWorkArgs.ErrorMessage = timeout ? Strings.Timeout :
+                                    "沒有找到 MAVLink 裝置，請檢查連接與序列埠。";
                             }
-                        }
-                    };
-                    prd.RunBackgroundOperationAsync();
+                        };
+                        prd.RunBackgroundOperationAsync();
+                    }
                     return;
                 default:
                     var extraconfig = ExtraConnectionList.Any(a => a.Label == portname);
@@ -1596,6 +1620,7 @@ namespace MissionPlanner
                     break;
             }
 
+            var connectingStream = comPort.BaseStream;
             // Tell the connection UI that we are now connected.
             this.BeginInvokeIfRequired(() =>
             {
@@ -1692,17 +1717,18 @@ namespace MissionPlanner
                 // reset connect time - for timeout functions
                 connecttime = DateTime.UtcNow;
 
-                // do the connect
+                // A queued callback must not adopt a replacement connection.
                 comPort.Open(false, skipconnectcheck, showui);
+                if (!ReferenceEquals(connectingStream, comPort.BaseStream)) return;
 
                 if (!comPort.BaseStream.IsOpen)
                 {
                     log.Info("comport is closed. existing connect");
                     try
                     {
+                        comPort.Close();
                         _connectionControl.IsConnected(false);
                         UpdateConnectIcon();
-                        comPort.Close();
                     }
                     catch
                     {
@@ -1733,14 +1759,9 @@ namespace MissionPlanner
                     {
                         try
                         {
-                            var cached = ParameterCacheSnapshot.Read(File.ReadAllText(comPort.MAV.ParamCachePath));
-                            if (cached != null)
-                            {
-                                comPort.MAV.param.Clear();
-                                comPort.MAV.param.TotalReported = cached.TotalReported;
-                                comPort.MAV.param.AddRange(cached);
-                                loadedParameterCache = true;
-                            }
+                            var vehicle = comPort.MAV;
+                            loadedParameterCache = ParameterCacheSnapshot.TryRestore(vehicle,
+                                File.ReadAllText(vehicle.ParamCachePath));
                         }
                         catch (Exception ex) { log.Warn("Parameter cache could not be verified; downloading again", ex); }
                     }
@@ -1912,9 +1933,10 @@ namespace MissionPlanner
                 log.Warn(ex);
                 try
                 {
+                    if (!ReferenceEquals(connectingStream, comPort.BaseStream)) return;
+                    comPort.Close();
                     _connectionControl.IsConnected(false);
                     UpdateConnectIcon();
-                    comPort.Close();
                 }
                 catch (Exception ex2)
                 {
@@ -3532,11 +3554,13 @@ namespace MissionPlanner
                     log.Info("AutoConnect.NewMavlinkConnection " + serial.PortName);
                     MainV2.instance.BeginInvoke((Action) delegate
                     {
+                        if (!CommsSerialScan.IsCurrent(serial)) { serial.Dispose(); return; }
                         if (MainV2.comPort.BaseStream.IsOpen)
                         {
                             var mav = new MAVLinkInterface();
                             mav.BaseStream = serial;
                             MainV2.instance.doConnect(mav, "preset", serial.PortName);
+                            if (mav.BaseStream?.IsOpen != true) { mav.Dispose(); return; }
 
                             MainV2.Comports.Add(mav);
 
@@ -3779,39 +3803,16 @@ namespace MissionPlanner
 
             CommsSerialScan.doConnect += port =>
             {
-                if (MainV2.instance.InvokeRequired)
+                Action connectScannedPort = () =>
                 {
-                    log.Info("CommsSerialScan.doConnect invoke");
-                    MainV2.instance.BeginInvoke(
-                        (Action) delegate()
-                        {
-                            MAVLinkInterface mav = new MAVLinkInterface();
-                            mav.BaseStream = port;
-                            MainV2.instance.doConnect(mav, "preset", "0");
-                            MainV2.Comports.Add(mav);
-
-                            try
-                            {
-                                Comports = Comports.Distinct().ToList();
-                            }
-                            catch { }
-                        });
-                }
-                else
-                {
-
-                    log.Info("CommsSerialScan.doConnect NO invoke");
-                    MAVLinkInterface mav = new MAVLinkInterface();
-                    mav.BaseStream = port;
+                    if (!CommsSerialScan.IsCurrent(port)) { port.Dispose(); return; }
+                    var mav = new MAVLinkInterface { BaseStream = port };
                     MainV2.instance.doConnect(mav, "preset", "0");
+                    if (mav.BaseStream?.IsOpen != true) { mav.Dispose(); return; }
                     MainV2.Comports.Add(mav);
-
-                    try
-                    {
-                        Comports = Comports.Distinct().ToList();
-                    }
-                    catch { }
-                }
+                };
+                if (MainV2.instance.InvokeRequired) MainV2.instance.BeginInvoke(connectScannedPort);
+                else connectScannedPort();
             };
 
             try

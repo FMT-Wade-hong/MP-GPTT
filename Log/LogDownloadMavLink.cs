@@ -7,6 +7,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -15,26 +16,35 @@ namespace MissionPlanner.Log
     public partial class LogDownloadMavLink : Form
     {
         private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
-        SerialStatus status = SerialStatus.Connecting;
-        bool closed;
-        string logfile = "";
-        uint receivedbytes; // current log file
-        uint tallyBytes; // previous downloaded logs
-        uint totalBytes; // total expected
-        List<MAVLink.mavlink_log_entry_t> logEntries;
+        private readonly System.Windows.Forms.Timer connectionWatch;
+        private readonly Stopwatch elapsed = new Stopwatch();
+        private readonly List<MAVLink.mavlink_log_entry_t> logEntries = new List<MAVLink.mavlink_log_entry_t>();
+        private MAVLinkInterface logPort;
+        private Comms.ICommsSerial logStream;
+        private MAVState logVehicle;
+        private byte logSystem;
+        private byte logComponent;
+        private CancellationTokenSource request;
+        private bool downloading;
+        private bool closed;
 
-        //List<Model> orientation = new List<Model>();
-
-        Object thisLock = new Object();
-
-        enum SerialStatus
+        private bool CurrentTarget
         {
-            Connecting,
-            Createfile,
-            Closefile,
-            Reading,
-            Waiting,
-            Done
+            get
+            {
+                try
+                {
+                    return logVehicle != null && ReferenceEquals(logPort, MainV2.comPort) &&
+                           ReferenceEquals(logStream, logPort.BaseStream) && logStream?.IsOpen == true &&
+                           logPort.sysidcurrent == logSystem && logPort.compidcurrent == logComponent &&
+                           ReferenceEquals(logVehicle, logPort.MAV);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException || ex is IOException)
+                {
+                    // A disconnect can dispose the stream while the UI timer is checking it.
+                    return false;
+                }
+            }
         }
 
         public LogDownloadMavLink()
@@ -42,6 +52,12 @@ namespace MissionPlanner.Log
             InitializeComponent();
 
             labelBytes.Text = "";
+            connectionWatch = new System.Windows.Forms.Timer(components) { Interval = 250 };
+            connectionWatch.Tick += (s, e) =>
+            {
+                if (!CurrentTarget) request?.Cancel();
+            };
+            Disposed += (s, e) => CancelPendingRequest();
 
             ThemeManager.ApplyThemeTo(this);
 
@@ -52,136 +68,149 @@ namespace MissionPlanner.Log
         {
             LoadLogList();
 
-            if (MainV2.comPort.MAV.cs.armed)
+            if (logVehicle?.cs.armed == true)
                 CustomMessageBox.Show("Please disarm the drone before downloading logs!", Strings.ERROR);
         }
 
-        void LoadLogList()
+        private async void LoadLogList()
         {
-            if (!MainV2.comPort.BaseStream.IsOpen)
+            if (request != null || closed) return;
+            CHK_logs.Items.Clear();
+            logEntries.Clear();
+            logPort = MainV2.comPort;
+            logStream = logPort?.BaseStream;
+            logVehicle = logPort?.MAV;
+            logSystem = logVehicle?.sysid ?? 0;
+            logComponent = logVehicle?.compid ?? 0;
+            if (!CurrentTarget)
             {
                 AppendSerialLog(LogStrings.NotConnected);
                 BUT_clearlogs.Enabled = false;
                 return;
             }
-            else
-            {
-                BUT_clearlogs.Enabled = true;
-            }
-
-            CHK_logs.Items.Clear();
 
             AppendSerialLog(LogStrings.FetchingLogfileList);
-
-            System.Threading.Tasks.Task.Factory.StartNew(() =>
+            await RunRequest(false, async token =>
             {
-                try
+                var entries = await Task.Run(() =>
                 {
-                    this.logEntries = MainV2.comPort.GetLogList();
-                    RunOnUIThread(LoadCheckedList);
-                }
-                catch (Exception ex)
+                    CheckTarget(token);
+                    return logPort.GetLogList(token);
+                }, token);
+                CheckTarget(token);
+                foreach (var entry in entries)
                 {
-                    AppendSerialLog(LogStrings.UnhandledException + ex.ToString());
+                    var caption = entry.id + " " + GetItemCaption(entry) + "  (" + FormatSize(entry.size) + ")";
+                    CHK_logs.Items.Add(caption);
+                    logEntries.Add(entry);
                 }
-
+                AppendSerialLog(entries.Count == 0 ? LogStrings.NoLogsFound :
+                    string.Format(LogStrings.SomeLogsFound, entries.Count));
             });
         }
 
-        private void LoadCheckedList()
+        private void CheckTarget(CancellationToken token)
         {
-            if (logEntries != null)
-            {
-                foreach (var item in logEntries)
-                {
-                    try
-                    {
-                        string caption = item.id + " " + GetItemCaption(item) + "  (" + MissionPlanner.Controls.ConnectionStats.ToHumanReadableByteCount((int)item.size) + ")";
-                        AddCheckedListBoxItem(caption);
-                    }
-                    catch (Exception ex)
-                    {
-                        log.Error(ex);
-                    }
-                }
-
-                if (logEntries.Count == 0)
-                {
-                    AppendSerialLog(LogStrings.NoLogsFound);
-                }
-                else
-                {
-                    AppendSerialLog(string.Format(LogStrings.SomeLogsFound, logEntries.Count));
-
-                }
-            }
-            status = SerialStatus.Done;
+            token.ThrowIfCancellationRequested();
+            if (!CurrentTarget)
+                throw new OperationCanceledException("連線或飛控已變更。");
         }
 
-        string GetItemCaption(MAVLink.mavlink_log_entry_t item)
+        private async Task RunRequest(bool download, Func<CancellationToken, Task> work)
+        {
+            // The destination dialog runs a nested message loop and can outlive its owner.
+            if (request != null || closed || Disposing || IsDisposed) return;
+            using (var pending = new CancellationTokenSource())
+            {
+                request = pending;
+                downloading = download;
+                try
+                {
+                    BUT_DLall.Enabled = BUT_DLthese.Enabled = BUT_clearlogs.Enabled = false;
+                    connectionWatch.Start();
+                    await work(pending.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (!closed) AppendSerialLog("連線或飛控已變更，請重新讀取 LOG 清單。");
+                }
+                catch (Exception ex)
+                {
+                    log.Error("LOG transfer failed", ex);
+                    AppendSerialLog(LogStrings.UnhandledException + ex.Message);
+                }
+                finally
+                {
+                    request = null;
+                    downloading = false;
+                    if (!closed && !IsDisposed)
+                    {
+                        connectionWatch.Stop();
+                        progressBar1.Visible = false;
+                        labelBytes.Text = "";
+                        BUT_DLall.Enabled = BUT_DLthese.Enabled = true;
+                        BUT_clearlogs.Enabled = CurrentTarget;
+                        if (pending.IsCancellationRequested || !CurrentTarget)
+                        {
+                            CHK_logs.Items.Clear();
+                            logEntries.Clear();
+                        }
+                    }
+                }
+            }
+        }
+
+        private static string GetItemCaption(MAVLink.mavlink_log_entry_t item)
         {
             return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(item.time_utc).ToLocalTime().ToString();
         }
 
-
-        void AddCheckedListBoxItem(string caption)
+        private void RunOnUIThread(Action action)
         {
-            RunOnUIThread(new Action(() =>
+            if (closed || Disposing || IsDisposed || !IsHandleCreated) return;
+            if (!InvokeRequired)
             {
-                if (!CHK_logs.Items.Contains(caption))
-                {
-                    CHK_logs.Items.Add(caption);
-                }
-            }));
-        }
-
-
-        void RunOnUIThread(Action a)
-        {
-            if (closed || this.IsDisposed)
-            {
+                action();
                 return;
             }
-            this.BeginInvoke(new Action(() =>
+
+            try
             {
-                try
+                BeginInvoke(new Action(() =>
                 {
-                    a();
-                }
-                catch (Exception e)
-                {
-                    Debug.WriteLine(LogStrings.UnhandledException + e.ToString());
-                }
-            }));
+                    if (!closed && !Disposing && !IsDisposed) action();
+                }));
+            }
+            catch (InvalidOperationException) when (closed || Disposing || IsDisposed || !IsHandleCreated)
+            {
+                // The native window was destroyed between the check and BeginInvoke.
+            }
         }
 
-        private void BUT_DLall_Click(object sender, EventArgs e)
-        {
-            if (status == SerialStatus.Done)
-            {
-                if (CHK_logs.Items.Count == 0)
-                {
-                    // try again...
-                    LoadLogList();
-                    return;
-                }
-                int[] toDownload = GetAllLogIndices().ToArray();
-                string destination;
-                if (!TryChooseDownloadDirectory(out destination)) return;
-                BUT_DLall.Enabled = false;
-                BUT_DLthese.Enabled = false;
+        private void BUT_DLall_Click(object sender, EventArgs e) => StartDownload(false);
 
-                System.Threading.Thread t11 =
-                    new System.Threading.Thread(
-                        delegate ()
-                        {
-                            DownloadThread(toDownload, destination);
-                        })
-                    {
-                        Name = "Log Download All thread"
-                    };
-                t11.Start();
+        private void BUT_DLthese_Click(object sender, EventArgs e) => StartDownload(true);
+
+        private async void StartDownload(bool selectedOnly)
+        {
+            if (request != null || closed) return;
+            if (!CurrentTarget || logEntries.Count == 0)
+            {
+                LoadLogList();
+                return;
             }
+            var entries = selectedOnly
+                ? CHK_logs.CheckedIndices.Cast<int>().Select(index => logEntries[index]).ToArray()
+                : logEntries.ToArray();
+            if (entries.Length == 0)
+            {
+                AppendSerialLog(LogStrings.NothingSelected);
+                return;
+            }
+            if (!TryChooseDownloadDirectory(out string destination)) return;
+
+            elapsed.Restart();
+            await RunRequest(true, token => Task.Run(() => DownloadBatch(entries, destination, token), token));
         }
 
         private bool TryChooseDownloadDirectory(out string destination)
@@ -224,80 +253,105 @@ namespace MissionPlanner.Log
             return path;
         }
 
-        async Task<string> GetLog(ushort no, string fileName, string destination)
+        private async Task DownloadBatch(MAVLink.mavlink_log_entry_t[] entries, string destination, CancellationToken token)
         {
-            log.Info("GetLog " + no);
-
-            MainV2.comPort.Progress += ComPort_Progress;
-
-            status = SerialStatus.Reading;
-
-            // get df log from mav
-            var fn = await MainV2.comPort.GetLog(MainV2.comPort.MAV.sysid, MainV2.comPort.MAV.compid, no)
-                .ConfigureAwait(false);
-
-            GC.Collect();
-            status = SerialStatus.Done;
-
-            logfile = AvailableDownloadPath(destination, no + " " + MakeValidFileName(fileName) + ".bin");
-
-            // make log dir
-            Directory.CreateDirectory(Path.GetDirectoryName(logfile));
-
-            log.Info("about to move " + fn + " to: " + logfile);
-            // Never overwrite or parse an older file if moving the download fails.
-            File.Move(fn, logfile);
-
-            // rename file if needed
-            log.Info("about to GetFirstGpsTime: " + logfile);
-            // get gps time of assci log
-            var dflb = new DFLogBuffer(logfile);
-            DateTime logtime = dflb.dflog.gpsstarttime;
-            dflb.Clear();
-            GC.Collect();
-
-            // rename log fs we have a valid gps time, logtime is after 1990-01-01, since some GPS does not use Unix epoch for invalid time.
-            if (logtime.Year >= 1990)
+            long total = entries.Sum(entry => (long)entry.size);
+            long completed = 0;
+            foreach (var entry in entries)
             {
-                string newlogfilename = AvailableDownloadPath(destination,
-                    logtime.ToString("yyyy-MM-dd HH-mm-ss") + ".bin");
+                CheckTarget(token);
+                string fileName = GetItemCaption(entry);
+                AppendSerialLog(string.Format(LogStrings.FetchingLog, fileName));
+
+                long offset = completed;
+                void OnProgress(int bytes, string message) =>
+                    UpdateProgress(total, offset + Math.Max(0, bytes), token);
+
+                string temporary;
+                logPort.Progress += OnProgress;
                 try
                 {
-                    File.Move(logfile, newlogfilename);
-                    logfile = newlogfilename;
+                    temporary = await logPort.GetLog(logSystem, logComponent, entry.id, token)
+                        .ConfigureAwait(false);
                 }
-                catch
+                finally
                 {
-                    CustomMessageBox.Show(Strings.ErrorRenameFile + " " + logfile + "\nto " + newlogfilename,
-                        Strings.ERROR);
+                    logPort.Progress -= OnProgress;
+                }
+
+                // Once a complete file is returned, keep it even if the user closes the window.
+                SaveDownloadedLog(temporary, destination, entry.id, fileName, entry.size, token);
+                completed += entry.size;
+                UpdateProgress(total, completed, token);
+            }
+            AppendSerialLog("Download complete. " + destination);
+        }
+
+        private void SaveDownloadedLog(string temporary, string destination, ushort no, string fileName,
+            uint expectedSize, CancellationToken token)
+        {
+            // A flight controller can reply with an empty block on a read error as well as at EOF.
+            long received = new FileInfo(temporary).Length;
+            if (expectedSize > 0 && received < expectedSize)
+                throw new IOException("LOG " + no + " 下載不完整，收到 " + received + " 位元組，預期 " +
+                    expectedSize + " 位元組。暫存檔位置：" + temporary);
+
+            string logfile;
+            try
+            {
+                Directory.CreateDirectory(destination);
+                logfile = AvailableDownloadPath(destination, no + " " + MakeValidFileName(fileName) + ".bin");
+                File.Move(temporary, logfile);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException ||
+                                       ex is ArgumentException || ex is NotSupportedException)
+            {
+                throw new IOException("無法將 LOG 移至 " + destination + "。下載暫存檔位置：" +
+                    temporary + "。" + ex.Message, ex);
+            }
+            if (token.IsCancellationRequested) return;
+
+            try
+            {
+                DateTime logtime;
+                using (var stream = File.OpenRead(logfile))
+                using (var data = new DFLogBuffer(stream))
+                    logtime = data.dflog.gpsstarttime;
+
+                if (logtime.Year >= 1990 && !token.IsCancellationRequested)
+                {
+                    var renamed = AvailableDownloadPath(destination, logtime.ToString("yyyy-MM-dd HH-mm-ss") + ".bin");
+                    File.Move(logfile, renamed);
                 }
             }
+            catch (Exception ex)
+            {
+                // GPS metadata is optional. Keep the completed file and continue with the batch.
+                log.Warn("Could not apply GPS log filename", ex);
+                AppendSerialLog("無法依 GPS 時間重新命名，已保留 " + logfile + "。");
+            }
+        }
 
-            MainV2.comPort.Progress -= ComPort_Progress;
-
-            return logfile;
+        private void CancelPendingRequest()
+        {
+            closed = true;
+            request?.Cancel();
         }
 
         protected override void OnClosed(EventArgs e)
         {
-            this.closed = true;
-            MainV2.comPort.Progress -= ComPort_Progress;
-
+            CancelPendingRequest();
             base.OnClosed(e);
         }
 
         protected override void OnClosing(CancelEventArgs e)
         {
-            if (status == SerialStatus.Reading)
+            if (downloading && CustomMessageBox.Show(LogStrings.CancelDownload, "Cancel Download", MessageBoxButtons.YesNo) ==
+                (int)DialogResult.No)
             {
-                if (CustomMessageBox.Show(LogStrings.CancelDownload, "Cancel Download", MessageBoxButtons.YesNo) ==
-                    (int)System.Windows.Forms.DialogResult.No)
-                {
-                    e.Cancel = true;
-                    return;
-                }
+                e.Cancel = true;
+                return;
             }
-
             base.OnClosing(e);
         }
 
@@ -306,168 +360,35 @@ namespace MissionPlanner.Log
             return fileName.Replace('/', '-').Replace('\\', '-').Replace(':', '-').Replace('?', ' ').Replace('"', '\'').Replace('<', '[').Replace('>', ']').Replace('|', ' ');
         }
 
-        void ComPort_Progress(int progress, string status)
+        private static string FormatSize(long bytes)
         {
-            receivedbytes = (uint)progress;
-
-            UpdateProgress(0, totalBytes, tallyBytes + receivedbytes);
+            return bytes > int.MaxValue
+                ? (bytes / (1024.0 * 1024 * 1024)).ToString("N2") + " GB"
+                : MissionPlanner.Controls.ConnectionStats.ToHumanReadableByteCount((int)bytes);
         }
 
-        void CreateKML(string logfile)
-        {
-            TextReader tr = new StreamReader(logfile);
-            //
-            AppendSerialLog(string.Format(LogStrings.CreatingKmlPrompt, Path.GetFileName(logfile)));
-
-            LogOutput lo = new LogOutput();
-
-            while (tr.Peek() != -1)
-            {
-                lo.processLine(tr.ReadLine());
-            }
-
-            tr.Close();
-
-            try
-            {
-                lo.writeKML(logfile + ".kml");
-            }
-            catch
-            {
-            } // usualy invalid lat long error
-            status = SerialStatus.Done;
-        }
-
-        private async void DownloadThread(int[] selectedLogs, string destination)
-        {
-            try
-            {
-                status = SerialStatus.Reading;
-
-                totalBytes = 0;
-                tallyBytes = 0;
-                receivedbytes = 0;
-                foreach (int a in selectedLogs)
-                {
-                    var entry = logEntries[a]; // mavlink_log_entry_t
-                    totalBytes += entry.size;
-                }
-
-                UpdateProgress(0, totalBytes, 0);
-                foreach (int a in selectedLogs)
-                {
-                    var entry = logEntries[a]; // mavlink_log_entry_t
-                    string fileName = GetItemCaption(entry);
-
-                    AppendSerialLog(string.Format(LogStrings.FetchingLog, fileName));
-
-                    await GetLog(entry.id, fileName, destination).ConfigureAwait(false);
-
-                    tallyBytes += receivedbytes;
-                    receivedbytes = 0;
-                    UpdateProgress(0, totalBytes, tallyBytes);
-                }
-
-                UpdateProgress(0, totalBytes, totalBytes);
-
-                AppendSerialLog("Download complete. " + destination);
-                Console.Beep();
-            }
-            catch (Exception ex)
-            {
-                AppendSerialLog("Error in log " + ex.Message);
-            }
-            finally
-            {
-                MainV2.comPort.Progress -= ComPort_Progress;
-            }
-
-            RunOnUIThread(() =>
-                {
-                    BUT_DLall.Enabled = true;
-                    BUT_DLthese.Enabled = true;
-                    status = SerialStatus.Done;
-                });
-        }
-
-        IEnumerable<int> GetSelectedLogIndices()
-        {
-            foreach (int i in CHK_logs.CheckedIndices)
-            {
-                yield return i;
-            }
-        }
-
-        IEnumerable<int> GetAllLogIndices()
-        {
-            for (int i = 0, n = logEntries.Count; i < n; i++)
-            {
-                yield return i;
-            }
-        }
-
-        DateTime start = DateTime.Now;
-
-        private void UpdateProgress(uint min, uint max, uint current)
+        private void UpdateProgress(long total, long received, CancellationToken token)
         {
             RunOnUIThread(() =>
             {
-                progressBar1.Minimum = (int)min;
-                progressBar1.Maximum = (int)max;
-                progressBar1.Value = (int)current;
-                progressBar1.Visible = (current < max);
-
-                if (current == 0)
-                    start = DateTime.Now;
-
-                if (current > 0 && current < max)
+                if (request == null || request.Token != token || token.IsCancellationRequested) return;
+                long current = Math.Min(total, received);
+                progressBar1.Visible = current < total;
+                if (current == 0 || current >= total)
                 {
-                    var per = (current / (double)max) * 100;
-
-                    var elapsed = DateTime.Now - start;
-                    if (elapsed.TotalSeconds == 0)
-                        elapsed = TimeSpan.FromSeconds(1);
-                    var avgbps = current / elapsed.TotalSeconds;
-                    if (avgbps == 0)
-                        avgbps = 1;
-                    var left = max - current;
-                    var eta = DateTime.Now.AddSeconds(left / avgbps);
-                    var remaining = new DateTime().AddSeconds(left / avgbps);
-                    labelBytes.Text = MissionPlanner.Controls.ConnectionStats.ToHumanReadableByteCount((int)current) + " "
-                    + per.ToString("N1") + "% "
-                    + MissionPlanner.Controls.ConnectionStats.ToHumanReadableByteCount((int)avgbps) + "/s "
-                    + (remaining.Day > 1 || remaining.Hour > 0 ? ((remaining.Day - 1) * 24 + remaining.Hour).ToString() + ":" : "") + remaining.ToString("mm:ss") + " left";
-                }
-                else
-                {
+                    progressBar1.Value = 0;
                     labelBytes.Text = "";
+                    return;
                 }
+
+                double fraction = Math.Min(0.999, current / (double)total);
+                progressBar1.Maximum = 10000;
+                progressBar1.Value = (int)(fraction * progressBar1.Maximum);
+                double rate = Math.Max(1, current / Math.Max(0.001, elapsed.Elapsed.TotalSeconds));
+                var remaining = TimeSpan.FromSeconds(Math.Min((total - current) / rate, TimeSpan.MaxValue.TotalSeconds - 1));
+                labelBytes.Text = FormatSize(current) + " " + fraction.ToString("P1") + " " +
+                    FormatSize((long)rate) + "/s " + (int)remaining.TotalHours + remaining.ToString(@"\:mm\:ss") + " left";
             });
-
-        }
-
-        private void BUT_DLthese_Click(object sender, EventArgs e)
-        {
-            if (status == SerialStatus.Done)
-            {
-                int[] toDownload = GetSelectedLogIndices().ToArray();
-                if (toDownload.Length == 0)
-                {
-                    AppendSerialLog(LogStrings.NothingSelected);
-                }
-                else
-                {
-                    string destination;
-                    if (!TryChooseDownloadDirectory(out destination)) return;
-                    BUT_DLall.Enabled = false;
-                    BUT_DLthese.Enabled = false;
-                    System.Threading.Thread t11 = new System.Threading.Thread(delegate () { DownloadThread(toDownload, destination); })
-                    {
-                        Name = "Log download single thread"
-                    };
-                    t11.Start();
-                }
-            }
         }
 
         private void BUT_clearlogs_Click(object sender, EventArgs e)
@@ -477,10 +398,15 @@ namespace MissionPlanner.Log
             {
                 try
                 {
-                    MainV2.comPort.EraseLog();
+                    if (request != null || !CurrentTarget)
+                    {
+                        AppendSerialLog("連線或飛控已變更，請重新讀取 LOG 清單。");
+                        return;
+                    }
+                    logPort.EraseLog();
                     AppendSerialLog(LogStrings.EraseComplete);
-                    status = SerialStatus.Done;
                     CHK_logs.Items.Clear();
+                    logEntries.Clear();
                 }
                 catch (Exception ex)
                 {

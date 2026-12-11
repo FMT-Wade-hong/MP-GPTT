@@ -30,6 +30,7 @@ internal static class ParameterWriteReadbackHarness
             link.BaseStream = stream;
             link.sysidcurrent = 1; link.compidcurrent = 1;
             var mav = link.MAVlist[1, 1];
+            mav.cs.armed = args.Contains("--armed");
             mav.apname = MAVLink.MAV_AUTOPILOT.ARDUPILOTMEGA;
             mav.param["ATC_ANG_RLL_P"] = new MAVLink.MAVLinkParam("ATC_ANG_RLL_P", 4, MAVLink.MAV_PARAM_TYPE.REAL32);
             mav.param_types["ATC_ANG_RLL_P"] = MAVLink.MAV_PARAM_TYPE.REAL32;
@@ -113,6 +114,60 @@ internal static class ParameterWriteReadbackHarness
             try { cancelled.GetAwaiter().GetResult(); throw new Exception("Cancelled edit sent"); }
             catch (OperationCanceledException) { }
             Check(sets == sentBeforeCancel && changes.ContainsKey("ATC_ANG_RLL_P"), "Cancellation sent/lost the edit");
+            if (args.Contains("--armed"))
+            {
+                changes.Clear();
+                string prompt = null;
+                CustomMessageBox.ShowEvent += (text, caption, buttons, icon, yes, no) =>
+                {
+                    prompt = text;
+                    return CustomMessageBox.DialogResult.No;
+                };
+                int priorReads = reads;
+                reply = 5;
+                var refresh = (Control)typeof(ConfigArducopter).GetField("BUT_rerequestparams", Hidden).GetValue(page);
+                var pending = typeof(ConfigArducopter).GetField("refreshCancellation", Hidden);
+                Check(mav.cs.armed && refresh.Enabled && editor.Enabled, "Armed PID controls were disabled");
+                typeof(ConfigArducopter).GetMethod("BUT_rerequestparams_Click", Hidden)
+                    .Invoke(page, new object[] {refresh, EventArgs.Empty});
+                var timer = System.Diagnostics.Stopwatch.StartNew();
+                while (pending.GetValue(page) != null && timer.ElapsedMilliseconds < 6000)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(1);
+                }
+                Check(prompt == null && pending.GetValue(page) == null && reads == priorReads + 1 &&
+                    sets == sentBeforeCancel && refresh.Enabled && editor.Enabled && editor.Value == 5,
+                    "Armed PID refresh did not read and restore the editor: " + prompt);
+                // Keep the relay service offline and simulate a station with and without control.
+                var relay = typeof(MainV2).Assembly.GetType("MissionPlanner.FMT.FmtRelayControlService", true);
+                const BindingFlags statics = BindingFlags.Static | BindingFlags.NonPublic;
+                relay.GetField("stopping", statics).SetValue(null, true);
+                relay.GetField("listenerStation", statics).SetValue(null, 1);
+                var station = relay.GetField("activeStation", statics);
+                station.SetValue(null, 2);
+                editor.Text = "6";
+                typeof(NumericUpDown).GetMethod("ValidateEditText", Hidden).Invoke(editor, null);
+                var click = typeof(ConfigArducopter).GetMethod("BUT_writePIDS_Click", Hidden);
+                var writing = typeof(ConfigArducopter).GetField("writeCancellation", Hidden);
+                click.Invoke(page, new object[] {null, EventArgs.Empty});
+                Check(prompt != null && sets == sentBeforeCancel && changes.ContainsKey("ATC_ANG_RLL_P"),
+                    "Station without control sent or discarded a staged edit");
+                station.SetValue(null, 1);
+                prompt = null;
+                reply = 6;
+                click.Invoke(page, new object[] {null, EventArgs.Empty});
+                timer.Restart();
+                while (writing.GetValue(page) != null && timer.ElapsedMilliseconds < 6000)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(1);
+                }
+                Check(writing.GetValue(page) == null && mav.cs.armed && changes.Count == 0 &&
+                    sets == sentBeforeCancel + 1 && reads == priorReads + 2 && editor.Enabled &&
+                    (float)mav.param["ATC_ANG_RLL_P"].Value == 6, "Armed PID write button failed: " + prompt);
+                Console.WriteLine("PASS: armed PID activation, page refresh, control ownership, write button and readback via simulated MAVLink.");
+            }
             Console.WriteLine("PASS: actual tuning page, rejected readback retained, confirmed retry, explicit write despite equal cache, small PID mismatch, cancellation; in-memory MAVLink only.");
         }
         return 0;

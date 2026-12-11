@@ -62,7 +62,8 @@ $publicArtwork = @($projectXml.SelectNodes('//EmbeddedResource[@Include]') |
     ForEach-Object { [IO.Path]::GetFileName($_.Include) })
 $publicArtwork += @('fmt-login-v111.png', 'fmt-splash-v111.png') # Screenshots linked by the public manual.
 $guides = @('README.md', 'FrameParams/README.md', 'MQTT-EMBEDDED.md', 'SIK-SETTINGS.md', 'P400-AT-README.md',
-    "RELEASE-AUDIT-V$ReleaseVersion.md", 'RELEASE-AUDIT-V1.2.4.md', 'RELEASE-AUDIT-V1.2.5.md', 'RELEASE-AUDIT-V1.2.6.md',
+    "RELEASE-AUDIT-V$ReleaseVersion.md", 'RELEASE-AUDIT-V1.3.0.md', 'RELEASE-AUDIT-V1.2.4.md',
+    'RELEASE-AUDIT-V1.2.5.md', 'RELEASE-AUDIT-V1.2.6.md',
     'GitHubIssueAudit-20261127.txt', 'FullFunction-Verification-20261127.txt',
     'Stability-Verification-20261127.txt', 'ParameterDownload-Verification-20261127.txt') | Select-Object -Unique
 foreach ($guide in $guides) {

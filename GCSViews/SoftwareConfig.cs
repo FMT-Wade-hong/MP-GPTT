@@ -139,6 +139,37 @@ namespace MissionPlanner.GCSViews
             }
         }
 
+        private BackstageViewPage AddPidPages()
+        {
+            BackstageViewPage start = null;
+            if (MainV2.comPort.MAV.cs.firmware == Firmwares.ArduCopter2)
+            {
+                if (MainV2.DisplayConfiguration.displayBasicTuning)
+                {
+                    start = AddBackstageViewPage(typeof(ConfigSimplePids), "基本調校");
+                }
+
+                if (MainV2.DisplayConfiguration.displayExtendedTuning)
+                {
+                    AddBackstageViewPage(typeof(ConfigArducopter), "進階調校");
+                }
+            }
+
+            if (MainV2.comPort.MAV.cs.firmware == Firmwares.ArduPlane)
+            {
+                if (MainV2.DisplayConfiguration.displayBasicTuning)
+                {
+                    start = AddBackstageViewPage(typeof(ConfigArduplane), "基本調校");
+                }
+
+                if (MainV2.DisplayConfiguration.displayExtendedTuning)
+                {
+                    AddBackstageViewPage(typeof(ConfigArducopter), "VTOL 進階調校");
+                }
+            }
+            return start;
+        }
+
         private void SoftwareConfig_Load(object sender, EventArgs e)
         {
             try
@@ -147,7 +178,8 @@ namespace MissionPlanner.GCSViews
                 // Independent top-level entry, including when disconnected or loading parameters.
                 AddBackstageViewPage(typeof(ConfigFmtSwarm), "群飛管理");
 
-                if (gotAllParams)
+                var complete = gotAllParams;
+                if (complete)
                 {
                     if (MainV2.comPort.BaseStream.IsOpen)
                     {
@@ -159,31 +191,7 @@ namespace MissionPlanner.GCSViews
                             }
                         }
 
-                        if (MainV2.comPort.MAV.cs.firmware == Firmwares.ArduCopter2)
-                        {
-                            if (MainV2.DisplayConfiguration.displayBasicTuning)
-                            {
-                                start = AddBackstageViewPage(typeof(ConfigSimplePids), "基本調校");
-                            }
-
-                            if (MainV2.DisplayConfiguration.displayExtendedTuning)
-                            {
-                                AddBackstageViewPage(typeof(ConfigArducopter), "進階調校");
-                            }
-                        }
-
-                        if (MainV2.comPort.MAV.cs.firmware == Firmwares.ArduPlane)
-                        {
-                            if (MainV2.DisplayConfiguration.displayBasicTuning)
-                            {
-                                start = AddBackstageViewPage(typeof(ConfigArduplane), "基本調校");
-                            }
-
-                            if (MainV2.DisplayConfiguration.displayExtendedTuning)
-                            {
-                                AddBackstageViewPage(typeof(ConfigArducopter), "VTOL 進階調校");
-                            }
-                        }
+                        start = AddPidPages();
 
                         if (MainV2.comPort.MAV.cs.firmware == Firmwares.ArduRover)
                         {
@@ -234,8 +242,10 @@ namespace MissionPlanner.GCSViews
                         AddBackstageViewPage(typeof(ConfigAteryx), "Ateryx Pids");
                     }
 
-                    if (!gotAllParams)
+                    if (!complete)
                     {
+                        // Keep loaded PID fields accessible when another parameter is missing.
+                        if (MainV2.comPort.MAV.param.TotalReceived > 0) AddPidPages();
                         if (start == null)
                             start = AddBackstageViewPage(typeof(ConfigParamLoading), Strings.Loading);
                         else

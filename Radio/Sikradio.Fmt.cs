@@ -44,11 +44,26 @@ namespace MissionPlanner.Radio
             Disconnect();
         }
 
+        internal void ReleaseEmbeddedPortForConnection()
+        {
+            // Disconnect() can probe the modem and send ATO. A port handoff must
+            // dispose the session and its host-owned port without issuing commands.
+            if (EmbeddedPortProvider == null || EmbeddedOperationActive)
+                throw new InvalidOperationException("SiK 序列埠目前無法交給飛行連線。");
+            EndSession();
+        }
+
         public void ClearEmbeddedSettings()
         {
             _LocalSettings = null;
             _RemoteSettings = null;
-            if (!IsDisposed) EnableConfigControls(true, false);
+            pendingRemoteRestart = null;
+            if (!IsDisposed)
+            {
+                AESKEY.Clear();
+                RAESKEY.Clear();
+                EnableConfigControls(true, false);
+            }
         }
 
         private void ConfigureFmtChinese()
@@ -245,17 +260,6 @@ namespace MissionPlanner.Radio
             return MessageBox.Show(this, detail + "\r\n\r\n僅於地面安全狀態操作。確定要「" + action + "」嗎？",
                 "數傳設定確認", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-        }
-
-        private bool ValidateEmbeddedKey(ComboBox level, TextBox key, string side)
-        {
-            if (!GetIsEncryptionEnabled(level)) return true;
-            int maximum = GetEncryptionMaxKeyLength(level);
-            var text = key.Text.Trim();
-            if (text.Length > 0 && text.Length <= maximum &&
-                System.Text.RegularExpressions.Regex.IsMatch(text, "\\A[0-9a-fA-F]+\\z")) return true;
-            ShowRadioMessage(side + " AES 金鑰無效；須為 1～" + maximum + " 個十六進位字元。尚未寫入設備。");
-            return false;
         }
 
         private void ShowRadioMessage(string message, string title = null)

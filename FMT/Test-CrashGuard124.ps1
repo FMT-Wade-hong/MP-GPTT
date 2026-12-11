@@ -61,7 +61,7 @@ try {
         foreach($frame in 1..100) {
             $old=$hud.objBitmap
             $hud.Size=[Drawing.Size]::new((400+($frame%2)*80),(300+($frame%2)*60))
-            $type.GetField('starttime',$flags).SetValue($hud,[DateTime]::MinValue)
+            if([object]::ReferenceEquals($old,$hud.objBitmap)){Start-Sleep -Milliseconds 35}
             $hud.Refresh(); [Windows.Forms.Application]::DoEvents()
             if(!$hud.opengl){throw 'OpenGL failed during resize/capture stress'}
             Assert-Released $old 'Old GL screenshot retained after replacement'

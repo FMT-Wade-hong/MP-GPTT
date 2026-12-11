@@ -196,30 +196,23 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         /// <param name="e">The <see cref="System.EventArgs" /> instance containing the event data.</param>
         protected void BUT_writePIDS_Click(object sender, EventArgs e)
         {
-            var errorThrown = false;
-
-            var list = _params_changed.Keys.ToList();
-
-            // set enable last
-            list.SortENABLE();
-
-            list.ForEach(x =>
+            if (_params_changed.Count == 0)
             {
-                try
-                {
-                    MainV2.comPort.setParam(x, float.Parse(_params_changed[x], CultureInfo.InvariantCulture));
-                }
-                catch
-                {
-                    errorThrown = true;
-                    CustomMessageBox.Show(string.Format(Strings.ErrorSetValueFailed, x), Strings.ERROR);
-                }
-            });
-            if (!errorThrown)
-            {
-                _params_changed.Clear();
-                CustomMessageBox.Show("Parameters successfully saved.", "Saved");
+                CustomMessageBox.Show("沒有變更參數。", "參數");
+                return;
             }
+
+            var staged = new Dictionary<string, string>(_params_changed);
+            var batch = new FmtParameterBatch(boundParameterVehicle, staged.Keys);
+            batch.Write(name => double.Parse(staged[name], CultureInfo.InvariantCulture));
+            foreach (var name in batch.Confirmed)
+            {
+                if (!_params_changed.TryGetValue(name, out var pending) || pending != staged[name]) continue;
+                _params_changed.Remove(name);
+                foreach (var control in flowLayoutPanel1.Controls.Find(name, false))
+                    ThemeManager.ApplyThemeTo(control);
+            }
+            batch.ShowResult();
         }
 
         /// <summary>

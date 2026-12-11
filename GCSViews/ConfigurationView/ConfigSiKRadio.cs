@@ -17,6 +17,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private readonly Button release = new Button { Text = "釋放序列埠", AutoSize = true, Enabled = false };
         private readonly Label status = new Label { AutoSize = true, Text = "尚未開啟序列埠；選擇 COM／鮑率後按「讀取設定」。" };
         private ICommsSerial ownedPort;
+        private string ownedPortName;
 
         public ConfigSiKRadio()
         {
@@ -83,11 +84,31 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             var port = new SerialPort { PortName = ports.Text, BaudRate = int.Parse(baud.Text), ReadTimeout = 4000, WriteTimeout = 4000 };
             try { port.Open(); }
             catch { port.Dispose(); throw; }
+            AttachPort(port);
+            return ownedPort;
+        }
+
+        private void AttachPort(ICommsSerial port)
+        {
             ownedPort = port;
+            try
+            {
+                ownedPortName = port.PortName;
+                FmtSerialPortHandoff.Register(ownedPortName, ReleaseForConnection);
+            }
+            catch { ReleasePort(); throw; }
             ports.Enabled = baud.Enabled = refresh.Enabled = false;
             release.Enabled = !radio.EmbeddedOperationActive;
-            status.Text = "正在使用 " + port.PortName + " / " + port.BaudRate + " bps；返回飛行連線前請先釋放序列埠。";
-            return ownedPort;
+            status.Text = "正在使用 " + port.PortName + " / " + port.BaudRate + " bps。飛行連線會自動釋放閒置的同一序列埠。";
+        }
+
+        private void ReleaseForConnection()
+        {
+            if (radio.EmbeddedOperationActive)
+                throw new InvalidOperationException(ownedPortName + " 的 SiK 設定作業尚未完成，請等待完成後再連線。");
+            radio.ReleaseEmbeddedPortForConnection();
+            if (!IsDisposed)
+                status.Text = "已釋放序列埠供飛行連線使用。若模組仍在指令模式，請先切回 DATA。";
         }
 
         private static bool HasActiveTelemetry()
@@ -104,16 +125,19 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void ReleasePort()
         {
-            try { ownedPort?.Dispose(); }
+            bool released = false;
+            try { ownedPort?.Dispose(); released = true; }
             finally
             {
+                if (ownedPortName != null) FmtSerialPortHandoff.Unregister(ownedPortName, ReleaseForConnection);
+                ownedPortName = null;
                 ownedPort = null;
                 radio.ClearEmbeddedSettings();
                 if (!IsDisposed)
                 {
                     ports.Enabled = baud.Enabled = refresh.Enabled = true;
                     release.Enabled = false;
-                    status.Text = "序列埠已釋放；可返回 MP 進行飛行連線。";
+                    status.Text = released ? "序列埠已釋放；可返回 MP 進行飛行連線。" : "SiK 序列埠釋放失敗，請確認連線狀態。";
                 }
             }
         }

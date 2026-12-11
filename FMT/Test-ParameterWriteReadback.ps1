@@ -11,3 +11,7 @@ if($LASTEXITCODE){throw 'Parameter write harness compilation failed'}
 Copy-Item -LiteralPath (Join-Path $binary 'FMTPlanner.exe.config') -Destination ($exe+'.config') -Force
 if($Baseline){ & $exe --baseline }else{ & $exe }
 if($LASTEXITCODE){throw 'Parameter write/readback regression failed'}
+if (!$Baseline) {
+    & $exe --armed
+    if ($LASTEXITCODE) { throw 'Armed tuning write/readback regression failed' }
+}

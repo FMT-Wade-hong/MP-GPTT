@@ -111,7 +111,7 @@ namespace MissionPlanner.GCSViews
         /// </summary>
         DateTime lastmapposchange = DateTime.MinValue;
 
-        DateTime lastscreenupdate = DateTime.UtcNow;
+        private long lastScreenUpdateTimestamp;
         RollingPointPairList list1 = new RollingPointPairList(1200);
         CurveItem list1curve;
         PropertyInfo list1item;
@@ -212,11 +212,7 @@ namespace MissionPlanner.GCSViews
         //      private DockStateSerializer _serializer = null;
 
         List<PointLatLng> trackPoints = new List<PointLatLng>();
-        volatile int updateBindingSourcecount;
-
-        object updateBindingSourcelock = new object();
-
-        string updateBindingSourceThreadName = "";
+        private object pendingBindingUpdate;
 
         public enum actions
         {
@@ -6608,59 +6604,50 @@ namespace MissionPlanner.GCSViews
             txt_messagebox.ScrollToCaret();
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            // WinForms can discard a pending BeginInvoke when a handle is destroyed.
+            // Let the new handle schedule updates even if the old callback never ran.
+            Interlocked.Exchange(ref pendingBindingUpdate, null);
+            base.OnHandleCreated(e);
+        }
+
         private void updateBindingSource()
         {
-            //  run at 10 hz.
-            if (lastscreenupdate.AddMilliseconds(100) < DateTime.UtcNow)
+            if (!IsHandleCreated || Disposing || IsDisposed ||
+                Stopwatch.GetTimestamp() - Interlocked.Read(ref lastScreenUpdateTimestamp) < Stopwatch.Frequency / 10 ||
+                Volatile.Read(ref pendingBindingUpdate) != null)
+                return;
+
+            var request = new object();
+            if (Interlocked.CompareExchange(ref pendingBindingUpdate, request, null) != null)
+                return;
+
+            try
             {
-                lock (updateBindingSourcelock)
-                {
-                    // this is an attempt to prevent an invoke queue on the binding update on slow machines
-                    if (updateBindingSourcecount > 0)
-                    {
-                        return;
-                    }
-
-                    updateBindingSourcecount++;
-                    updateBindingSourceThreadName = Thread.CurrentThread.Name;
-                }
-
-                if (Disposing || IsDisposed)
-                {
-                    ReleaseBindingSourceUpdateSlot();
-                    return;
-                }
-
-                try
-                {
-                    this.BeginInvokeIfRequired(delegate
-                    {
-                        try
-                        {
-                            updateBindingSourceWork();
-                        }
-                        finally
-                        {
-                            // Never leave the coalescing gate locked when a control is
-                            // disposed or an individual binding update fails.
-                            ReleaseBindingSourceUpdateSlot();
-                        }
-                    });
-                }
-                catch (InvalidOperationException)
-                {
-                    // The window can close between the disposal check and BeginInvoke.
-                    ReleaseBindingSourceUpdateSlot();
-                }
+                BeginInvoke(new Action<object>(RunBindingSourceUpdate), request);
+            }
+            catch (InvalidOperationException)
+            {
+                // The handle can disappear between the check and BeginInvoke.
+                Interlocked.CompareExchange(ref pendingBindingUpdate, null, request);
             }
         }
 
-        private void ReleaseBindingSourceUpdateSlot()
+        private void RunBindingSourceUpdate(object request)
         {
-            lock (updateBindingSourcelock)
+            // A callback reposted by WinForms must not release a newer handle's slot.
+            if (!ReferenceEquals(Volatile.Read(ref pendingBindingUpdate), request))
+                return;
+
+            try
             {
-                if (updateBindingSourcecount > 0)
-                    updateBindingSourcecount--;
+                if (IsHandleCreated && !Disposing && !IsDisposed)
+                    updateBindingSourceWork();
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref pendingBindingUpdate, null, request);
             }
         }
 
@@ -6716,7 +6703,7 @@ namespace MissionPlanner.GCSViews
                 //if the tab detached wi have to update it
                 if (tabQuickDetached) MainV2.comPort.MAV.cs.BindCurrentState(bindingSourceQuickTab.UpdateDataSource(MainV2.comPort.MAV.cs));
 
-                lastscreenupdate = DateTime.UtcNow;
+                Interlocked.Exchange(ref lastScreenUpdateTimestamp, Stopwatch.GetTimestamp());
             }
             catch (Exception ex)
             {

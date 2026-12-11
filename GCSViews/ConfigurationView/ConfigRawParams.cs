@@ -43,6 +43,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private string filterPrefix = "";
 
         private NaturalStringComparer naturalsorter = new NaturalStringComparer();
+        private MAVState boundParameterVehicle;
         private bool fmtEditingEnabled;
         private string fmtMetadataVehicle;
         private readonly System.Windows.Forms.Timer fmtMetadataRefresh = new System.Windows.Forms.Timer { Interval = 1000 };
@@ -414,138 +415,63 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void BUT_writePIDS_Click(object sender, EventArgs e)
         {
-            // sort with enable at the bottom - this ensures params are set before the function is disabled
-            var temp = _changes.Keys.Cast<string>().ToList();
-
-            temp.SortENABLE();
-
-            bool enable = temp.Any(a => a.EndsWith("_ENABLE"));
-
-            int error = 0;
-            bool reboot = false;
-            int maxdisplay = 20;
-
-            if (temp.Count > 0 && temp.Count <= maxdisplay)
+            if (Params.IsCurrentCellInEditMode && !Params.EndEdit()) return;
+            if (_changes.Count == 0)
             {
-                // List to track successfully saved parameters
-                List<string> savedParams = new List<string>();
-
-                foreach (string value in temp)
-                {
-                    if (MainV2.comPort.BaseStream == null || !MainV2.comPort.BaseStream.IsOpen)
-                    {
-                        CustomMessageBox.Show("You are not connected", Strings.ERROR);
-                        return;
-                    }
-
-                    // Get the previous value of the param to display in 'param change info'
-                    // (a better way would be to get the value somewhere from inside the code, insted of recieving it over mavlink)
-                    string previousValue = MainV2.comPort.MAV.param[value].ToString();
-                    // new value of param
-                    double newValue = (double)_changes[value];
-
-                    // Add the parameter, previous and new values to the list for 'param change info'
-                    // remember, the 'value' here is key of param, while prev and new are actual values of param
-                    savedParams.Add($"{value}: {previousValue} -> {newValue}");
-                }
-
-                // Join the saved parameters list to a string
-                string savedParamsMessage = string.Join(Environment.NewLine, savedParams);
-
-                // Ask the user for confirmation showing detailed changes
-                if (CustomMessageBox.Show($"You are about to change {savedParams.Count} parameters. Please review the changes below:\n\n{savedParamsMessage}\n\nDo you want to proceed?", "Confirm Parameter Changes",
-        CustomMessageBox.MessageBoxButtons.YesNo, CustomMessageBox.MessageBoxIcon.Information) !=
-    CustomMessageBox.DialogResult.Yes)
-                    return;
-            }
-            else if (temp.Count > maxdisplay)
-            {
-                // Ask the user for confirmation without listing individual changes
-                if (CustomMessageBox.Show($"You are about to change {temp.Count} parameters. Are you sure you want to proceed?", "Confirm Parameter Changes",
-            CustomMessageBox.MessageBoxButtons.YesNo, CustomMessageBox.MessageBoxIcon.Information) !=
-        CustomMessageBox.DialogResult.Yes)
-                    return;
+                CustomMessageBox.Show("沒有變更參數。", "參數");
+                return;
             }
 
-
-            foreach (string value in temp)
+            var target = boundParameterVehicle;
+            var staged = _changes.Keys.Cast<string>().ToDictionary(name => name, name => (double)_changes[name]);
+            var batch = new FmtParameterBatch(target, staged.Keys);
+            if (!batch.IsCurrent())
             {
+                CustomMessageBox.Show("連線已中斷或目標已切換，尚未寫入參數。", Strings.ERROR);
+                return;
+            }
+
+            var message = $"即將修改 {staged.Count} 項參數。";
+            if (staged.Count <= 20)
+            {
+                var changes = batch.Names.Select(name =>
+                    $"{name}: {target.param[name]?.ToString() ?? "未讀取"} -> {staged[name]}");
+                message += "\r\n\r\n" + string.Join(Environment.NewLine, changes);
+            }
+            if (CustomMessageBox.Show(message + "\r\n\r\n確認寫入？", "確認參數變更",
+                    CustomMessageBox.MessageBoxButtons.YesNo, CustomMessageBox.MessageBoxIcon.Information) !=
+                CustomMessageBox.DialogResult.Yes) return;
+
+            batch.Write(name => staged[name]);
+            var reboot = false;
+            foreach (var name in batch.Confirmed)
+            {
+                if (!(_changes[name] is double pending) || pending != staged[name]) continue;
+                _changes.Remove(name);
                 try
                 {
-                    if (MainV2.comPort.BaseStream == null || !MainV2.comPort.BaseStream.IsOpen)
-                    {
-                        CustomMessageBox.Show("Your are not connected", Strings.ERROR);
-                        return;
-                    }
-
-                    MainV2.comPort.setParam(value, (double)_changes[value]);
-                    //check if reboot required
-                    if (ParameterMetaDataRepository.GetParameterRebootRequired(value, (fmtMetadataVehicle ?? MainV2.comPort.MAV.cs.firmware.ToString())))
-                    {
-                        reboot = true;
-                    }
-                    try
-                    {
-                        // set control as well
-                        var textControls = Controls.Find(value, true);
-                        if (textControls.Length > 0)
-                        {
-                            ThemeManager.ApplyThemeTo(textControls[0]);
-                        }
-                    }
-                    catch
-                    {
-                    }
-
-                    try
-                    {
-                        // set param table as well
-                        foreach (DataGridViewRow row in Params.Rows)
-                        {
-                            if (row.Cells[Command.Index].Value.ToString() == value)
-                            {
-                                row.Cells[Value.Index].Style.BackColor = ThemeManager.ControlBGColor;
-                                _changes.Remove(value);
-                                break;
-                            }
-                        }
-                    }
-                    catch
-                    {
-                    }
+                    var row = Params.Rows.Cast<DataGridViewRow>().FirstOrDefault(r =>
+                        Convert.ToString(r.Cells[Command.Index].Value) == name);
+                    if (row != null) row.Cells[Value.Index].Style.BackColor = ThemeManager.ControlBGColor;
+                    var controls = Controls.Find(name, true);
+                    if (controls.Length > 0) ThemeManager.ApplyThemeTo(controls[0]);
+                    reboot |= ParameterMetaDataRepository.GetParameterRebootRequired(name,
+                        fmtMetadataVehicle ?? target.cs.firmware.ToString());
                 }
-                catch
+                catch (Exception ex)
                 {
-                    error++;
-                    CustomMessageBox.Show("Set " + value + " Failed");
+                    log.Warn("Could not refresh parameter display for " + name, ex);
                 }
             }
+            batch.ShowResult();
 
-            if (error > 0)
-                CustomMessageBox.Show("Not all parameters successfully saved.", "Saved");
-            else if (temp.Count>0)
-                CustomMessageBox.Show($"{temp.Count} parameters successfully saved.", "Saved");
-            else
-                CustomMessageBox.Show("No parameters were changed.", "No changes");
-
-            //Check if reboot is required
             if (reboot)
-            {
-               CustomMessageBox.Show("Reboot is required for some parameters to take effect.", "Reboot Required");
-            }
+                CustomMessageBox.Show("部分參數需重新啟動飛控才會生效。", "參數");
 
-            if (MainV2.comPort.MAV.param.TotalReceived != MainV2.comPort.MAV.param.TotalReported )
+            if (batch.IsCurrent() && target.param.TotalReceived != target.param.TotalReported)
             {
-                if (MainV2.comPort.MAV.cs.armed)
-                {
-                    CustomMessageBox.Show("The number of available parameters changed, until full param refresh is done, some parameters will not be available.", "Params");
-                    //Hack the number of reported params to keep params list available
-                    MainV2.comPort.MAV.param.TotalReported = MainV2.comPort.MAV.param.TotalReceived;
-                }
-                else
-                {
-                    CustomMessageBox.Show("可用參數數量已變更。不會自動下載整張參數表；新增參數可於安全停機後重新連線載入。", "參數");
-                }
+                // Keep the reported count intact when the controller changes its parameter set.
+                CustomMessageBox.Show("可用參數數量已變更。請按「重新載入全部參數」取得最新清單。", "參數");
             }
         }
 
@@ -809,6 +735,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             toolTip1.RemoveAll();
             Params.Rows.Clear();
             log.Info("processToScreen");
+            if (_changes.Count == 0) boundParameterVehicle = MainV2.comPort.MAV;
 
             var list = new List<string>();
 

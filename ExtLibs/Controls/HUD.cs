@@ -22,6 +22,7 @@ using SvgNet.SvgGdi;
 #endif
 using MathHelper = MissionPlanner.Utilities.MathHelper;
 using PixelFormat = OpenTK.Graphics.OpenGL.PixelFormat;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using SkiaSharp.Views.Desktop;
 using SkiaSharp;
 
@@ -343,10 +344,10 @@ namespace MissionPlanner.Controls
             }
         }
 
-        private void ClearDrawingCache()
+        private void ClearDrawingCache(bool releaseTextures = true)
         {
             bool canDeleteTextures = false;
-            if (opengl && IsHandleCreated)
+            if (releaseTextures && opengl && IsHandleCreated)
             {
                 try { MakeCurrent(); canDeleteTextures = Context != null && Context.IsCurrent; }
                 catch (Exception ex) { log.Debug("HUD context unavailable during cleanup", ex); }
@@ -1237,7 +1238,7 @@ namespace MissionPlanner.Controls
         private HUD graphicsObject;
         internal IGraphics graphicsObjectGDIP;
 
-        private DateTime starttime = DateTime.MinValue;
+        private long lastPaintTimestamp;
 
         private System.ComponentModel.ComponentResourceManager resources =
             new System.ComponentModel.ComponentResourceManager(typeof(HUD));
@@ -1340,7 +1341,9 @@ namespace MissionPlanner.Controls
                 }
                 catch (Exception ex)
                 {
-                    log.Error("HUD opengl onload 1 ", ex);
+                    SwitchToGdi(ex);
+                    started = true;
+                    return;
                 }
 
                 try
@@ -1437,8 +1440,7 @@ namespace MissionPlanner.Controls
             }
         }
 
-        bool inOnPaint = false;
-        string otherthread = "";
+        private bool inOnPaint;
 
 
         protected override void OnPaint(PaintEventArgs e)
@@ -1469,94 +1471,93 @@ namespace MissionPlanner.Controls
                 return;
             }
 
-            if (!started)
+            // paintlock serializes threads, but a resize can re-enter on the UI thread.
+            if (!started || inOnPaint)
                 return;
 
-            if ((DateTime.Now - starttime).TotalMilliseconds < 30 && (_bgimage == null))
-            {
-                //Console.WriteLine("ms "+(DateTime.Now - starttime).TotalMilliseconds);
-                //e.Graphics.DrawImageUnscaled(objBitmap, 0, 0);
+            long now = Stopwatch.GetTimestamp();
+            if (lastPaintTimestamp != 0 && now - lastPaintTimestamp < Stopwatch.Frequency * 30 / 1000 && _bgimage == null)
                 return;
-            }
 
-            // force texture reset
-            if (textureResetDateTime.Hour != DateTime.Now.Hour)
-            {
-                textureResetDateTime = DateTime.Now;
-                doResize();
-            }
-
-            lock (this)
-            {
-
-                if (inOnPaint)
-                {
-                    log.Info("Was in onpaint Hud th:" + System.Threading.Thread.CurrentThread.Name + " in " +
-                             otherthread);
-                    return;
-                }
-
-                otherthread = System.Threading.Thread.CurrentThread.Name;
-
-                inOnPaint = true;
-
-            }
-
-            starttime = DateTime.Now;
-
+            lastPaintTimestamp = now;
+            inOnPaint = true;
             try
             {
+                if (textureResetDateTime.Hour != DateTime.Now.Hour)
+                {
+                    textureResetDateTime = DateTime.Now;
+                    doResize();
+                }
 
                 if (opengl)
                 {
-                    // make this gl window and thread current
-                    if (!base.Context.IsCurrent || DateTime.Now.Second % 5 == 0)
-                        MakeCurrent();
-
-                    GL.Clear(ClearBufferMask.ColorBufferBit);
-
+                    try { DrawOpenGlFrame(); }
+                    catch (Exception ex) { SwitchToGdi(ex); }
                 }
-
-                doPaint();
-
                 if (!opengl)
                 {
+                    doPaint();
                     e.Graphics.DrawImageUnscaled(objBitmap, 0, 0);
-
-                    //File.WriteAllText("hud.svg", graphicsObjectGDIP.WriteSVGString());
                 }
-                else if (opengl)
-                {
-                    this.SwapBuffers();
-
-                    // free from this thread
-                    Context.MakeCurrent(null);
-                }
-
+                RecordFrameTime(now);
             }
             catch (Exception ex)
             {
-                log.Info(ex.ToString());
+                log.Error("HUD paint failed", ex);
             }
-
-            count++;
-
-            huddrawtime += (int) (DateTime.Now - starttime).TotalMilliseconds;
-
-            if (DateTime.Now.Second != countdate.Second)
-            {
-                countdate = DateTime.Now;
-                Console.WriteLine("HUD " + count + " hz drawtime " + (huddrawtime / count) + " gl " + opengl);
-                if ((huddrawtime / count) > 1000)
-                    opengl = false;
-
-                count = 0;
-                huddrawtime = 0;
-            }
-
-            lock (this)
+            finally
             {
                 inOnPaint = false;
+            }
+        }
+
+        private void DrawOpenGlFrame()
+        {
+            var context = Context;
+            try
+            {
+                if (!context.IsCurrent)
+                    MakeCurrent();
+                if (!context.IsCurrent)
+                    throw new InvalidOperationException("HUD OpenGL context is not current.");
+                GL.Clear(ClearBufferMask.ColorBufferBit);
+                doPaint();
+                SwapBuffers();
+            }
+            finally
+            {
+                if (context.IsCurrent)
+                    context.MakeCurrent(null);
+            }
+        }
+
+        private void SwitchToGdi(Exception failure)
+        {
+            // Discard GL glyphs without trying to bind a failed context again.
+            opengl = false;
+            ClearDrawingCache();
+            log.Warn("HUD switched to GDI rendering", failure);
+        }
+
+        private void RecordFrameTime(long start)
+        {
+            count++;
+            huddrawtime += (int)((Stopwatch.GetTimestamp() - start) * 1000 / Stopwatch.Frequency);
+            var currentTime = DateTime.Now;
+            if (currentTime.Second != countdate.Second)
+            {
+                countdate = currentTime;
+                var average = huddrawtime / count;
+                int frames = count;
+                count = 0;
+                huddrawtime = 0;
+                if (opengl && average > 1000)
+                    SwitchToGdi(new TimeoutException("HUD rendering exceeded one second per frame."));
+                try { Console.WriteLine("HUD " + frames + " hz drawtime " + average + " gl " + opengl); }
+                catch (Exception ex) when (ex is IOException || ex is ObjectDisposedException)
+                {
+                    log.Debug("HUD diagnostics unavailable", ex);
+                }
             }
         }
 
@@ -2173,16 +2174,7 @@ namespace MissionPlanner.Controls
 
                 graphicsObjectGDIP.InterpolationMode = InterpolationMode.Bilinear;
 
-                try
-                {
-                    graphicsObject.Clear(Color.Transparent);
-                }
-                catch
-                {
-                    // this is the first posible opengl call
-                    // in vmware fusion on mac, this fails, so switch back to legacy
-                    opengl = false;
-                }
+                graphicsObject.Clear(Color.Transparent);
 
                 if (_bgimage != null)
                 {
@@ -3600,7 +3592,7 @@ namespace MissionPlanner.Controls
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!opengl || !inOnPaint)
             {
                 log.Info("hud error " + ex.ToString());
             }
@@ -4097,6 +4089,8 @@ namespace MissionPlanner.Controls
             }
         }
 
+        private bool glHandleCreated;
+
         protected override void OnHandleCreated(EventArgs e)
         {
             log.Info("OnHandleCreated Start");
@@ -4114,14 +4108,17 @@ namespace MissionPlanner.Controls
 
                 if (opengl && !DesignMode)
                 {
+                    glHandleCreated = true;
                     base.OnHandleCreated(e);
+#if !NETSTANDARD2_0
+                    if (!HasValidContext)
+                        SwitchToGdi(new InvalidOperationException("HUD OpenGL context unavailable."));
+#endif
                 }
             }
             catch (Exception ex)
             {
-                log.Error("Expected failure on mac/linux due to opengl support");
-                log.Error(ex);
-                opengl = false;
+                SwitchToGdi(ex);
             } // macs/linux fail here
         }
 
@@ -4130,8 +4127,11 @@ namespace MissionPlanner.Controls
             log.Info("OnHandleDestroyed Start");
             try
             {
-                if (opengl && !DesignMode)
+                // The handle still owns its GL resources after a switch to GDI.
+                if (glHandleCreated)
                 {
+                    glHandleCreated = false;
+                    ClearDrawingCache(releaseTextures: false);
                     base.OnHandleDestroyed(e);
                 }
             }
@@ -4165,7 +4165,12 @@ namespace MissionPlanner.Controls
 
             log.Info("OnResize doing");
 
-            base.OnResize(e);
+            try { base.OnResize(e); }
+            catch (Exception ex) when (glHandleCreated)
+            {
+                // GLControl updates the context before dispatching its Resize event.
+                if (opengl) SwitchToGdi(ex);
+            }
 
             if (SixteenXNine)
             {
@@ -4204,10 +4209,12 @@ namespace MissionPlanner.Controls
                     GL.Viewport(0, 0, Width, Height);
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                SwitchToGdi(ex);
             }
 
+            lastPaintTimestamp = 0;
             Refresh();
         }
 

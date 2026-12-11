@@ -1,5 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
 using System.Threading;
 using MissionPlanner.Radio;
 using System.IO;
@@ -99,40 +101,25 @@ namespace RFD.RFD900
             _Port.ReadTimeout = MaxWait;
             SW.Start();
 
-            while (SW.ElapsedMilliseconds < MaxWait)
+            try
             {
-                try
+                while (SW.ElapsedMilliseconds < MaxWait)
                 {
-                    int Byte;
-                    while (((Byte = _Port.ReadByte()) != -1) && (SW.ElapsedMilliseconds < MaxWait))
+                    int next;
+                    while ((next = _Port.ReadByte()) != -1 && SW.ElapsedMilliseconds < MaxWait)
                     {
-                        //string x = _Port.ReadExisting();
-                        Temp += ((char)Byte);
-
+                        Temp += (char)next;
                         for (int n = 0; n < Tokens.Length; n++)
-                        {
-                            if (Temp.Contains(Tokens[n]))
-                            {
-                                _Port.ReadTimeout = Timeout;
-                                return n;
-                            }
-                        }
+                            if (Temp.Contains(Tokens[n])) return n;
                     }
-
                     Thread.Sleep(50);
                 }
-                catch (Exception e)
-                {
-                    //System.Diagnostics.Debug.WriteLine(e.Message);
-                    //System.Diagnostics.Debug.WriteLine("No tokens, got " + Temp);
-
-                    return -1;
-                }
             }
-
-            //Console.WriteLine("Failed to get token, got this instead:  " + Temp);
-
-            _Port.ReadTimeout = Timeout;
+            catch (TimeoutException) { }
+            finally
+            {
+                _Port.ReadTimeout = Timeout;
+            }
             return -1;
         }
 
@@ -219,7 +206,7 @@ namespace RFD.RFD900
             _Port.Write("\r\n");
             Thread.Sleep(100);
             _Port.Write("ATI\r\n");
-            if (WaitForToken("RFD", 400))
+            if (WaitForAnyOfTheseTokens(new[] { "RFD", "SiK " }, 400) >= 0)
             {
                 return TMode.AT_COMMAND;
             }
@@ -377,6 +364,8 @@ namespace RFD.RFD900
 
         public TMode PutIntoATCommandMode()
         {
+            // A previous failed connection must not poison the next explicit read.
+            if (_Mode == TMode.UNKNOWN) _Mode = TMode.INIT;
             TMode Current = GetMode();
             switch (Current)
             {
@@ -463,6 +452,13 @@ namespace RFD.RFD900
             }
         }
 
+        // ATZ restarts in transparent mode. Do not probe the booting modem here.
+        internal void MarkRestarted()
+        {
+            _Mode = TMode.TRANSPARENT;
+            _ModemObject = null;
+        }
+
         public void AssumeMode(TMode Mode)
         {
             if (Mode == TMode.BOOTLOADER_X)
@@ -477,77 +473,38 @@ namespace RFD.RFD900
         }
 
         /// <summary>
-        /// Skip over the multipoint node number in an ATI5 or ATI5? response line.
+        /// Remove an optional multipoint prefix, e.g. "[1] S3:NETID=25".
         /// </summary>
-        /// <param name="Line">The response line</param>
-        /// <returns>The character index of the designator.</returns>
-        static int SkipMultipointNodeNumber(string Line)
+        static string TrimSettingLine(string line)
         {
-            int n = 0;
-
-            for (; n < Line.Length; n++)
-            {
-                if (RFDLib.Text.CheckIsLetter(Line[n]))
-                {
-                    return n;
-                }
-            }
-
-            return 0;
+            line = (line ?? "").Trim();
+            if (!line.StartsWith("[", StringComparison.Ordinal)) return line;
+            int end = line.IndexOf(']');
+            int node;
+            if (end < 2 || !int.TryParse(line.Substring(1, end - 1), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out node))
+                return line;
+            return line.Substring(end + 1).TrimStart();
         }
 
-        /// <summary>
-        /// Parse the setting designator from the given Line and character positon.
-        /// </summary>
-        /// <param name="Line">The ATI5? line.  Must not be null.</param>
-        /// <param name="n">The current character position.</param>
-        /// <returns></returns>
-        static string ParseDesignator(string Line, ref int n)
+        static string ParseDesignator(string line, ref int n)
         {
-            n = SkipMultipointNodeNumber(Line);
-            string Designator = "";
-               
-            if (RFDLib.Text.CheckIsLetter(Line[n]))
-            {
-                Designator += Line[n];
-                n++;
-            }
-            else
-            {
-                return null;
-            }
-
-            while (Line[n] != ':')
-            {
-                if (RFDLib.Text.CheckIsNumeral(Line[n]))
-                {
-                    Designator += Line[n];
-                }
-                else
-                {
-                    return null;
-                }
-                n++;
-            }
-
-            return Designator;
+            n = line.IndexOf(':');
+            if (n < 2) return null;
+            var designator = line.Substring(0, n).TrimEnd();
+            if (designator.Length < 2 || !RFDLib.Text.CheckIsLetter(designator[0])) return null;
+            for (int i = 1; i < designator.Length; i++)
+                if (!RFDLib.Text.CheckIsNumeral(designator[i])) return null;
+            return designator.ToUpperInvariant();
         }
 
-        static string ParseName(string Line, ref int n)
+        static string ParseName(string line, ref int n)
         {
-            string Name = "";
-            while (true)
-            {
-                switch (Line[n])
-                {
-                    case '(':
-                    case '=':
-                        return Name;
-                }
-
-                Name += Line[n];
-                n++;
-            }
+            int end = line.IndexOfAny(new[] { '(', '=' }, n);
+            if (end < 0) return null;
+            string name = line.Substring(n, end - n).Trim();
+            n = end;
+            return name;
         }
 
         static bool ParseType(string Line, ref int n)
@@ -571,37 +528,17 @@ namespace RFD.RFD900
         /// <returns>true if parsed, otherwise false.</returns>
         static bool ParseIntUntil(string Line, ref int n, string Delimiter, out int Value)
         {
-            string Temp = "";
-            //Copy all the characters which are decimal numerals to Temp, incrementing
-            //n until it is at a non-numeral character.
-            while ((n < Line.Length) && RFDLib.Text.CheckIsNumeral(Line[n]))
-            {
-                Temp += Line[n];
-                n++;
-            }
-            //Parse Temp.
-            Value = int.Parse(Temp);
-            //If no delimiter specified...
-            if (Delimiter == null)
-            {
-                //Just return now.
-                return true;
-            }
-            else
-            {
-                //If the delimiter exists in the string and it's at the current character index...
-                if (Line.IndexOf(Delimiter, n) == n)
-                {
-                    //Move the character index to character after the end of it.  
-                    n += Delimiter.Length;
-                    return true;
-                }
-                else
-                {
-                    //The delimiter doesn't exist.  Return that failed.
-                    return false;
-                }
-            }
+            while (n < Line.Length && char.IsWhiteSpace(Line[n])) n++;
+            int start = n;
+            if (n < Line.Length && (Line[n] == '-' || Line[n] == '+')) n++;
+            while (n < Line.Length && RFDLib.Text.CheckIsNumeral(Line[n])) n++;
+            if (!int.TryParse(Line.Substring(start, n - start), NumberStyles.AllowLeadingSign,
+                    CultureInfo.InvariantCulture, out Value)) return false;
+            while (n < Line.Length && char.IsWhiteSpace(Line[n])) n++;
+            if (Delimiter == null) return true;
+            if (Line.IndexOf(Delimiter, n, StringComparison.Ordinal) != n) return false;
+            n += Delimiter.Length;
+            return true;
         }
 
         /// <summary>
@@ -918,6 +855,11 @@ namespace RFD.RFD900
         /// <returns>The setting parsed, or null if could not parse setting.</returns>
         public static TSetting ParseATI5QueryResponseLine(string Line)
         {
+            return ParseSettingLine(TrimSettingLine(Line), false);
+        }
+
+        static TSetting ParseSettingLine(string Line, bool includeReserved)
+        {
             try
             {
                 if (Line == "")
@@ -934,7 +876,7 @@ namespace RFD.RFD900
                 string Name = ParseName(Line, ref n);
 
                 //Ignore "reserved" setting (it's not a setting, just a reserved place for a setting).
-                if (Name == null || Name.Length == 0 || Name == "RESERVED")
+                if (Name == null || Name.Length == 0 || (!includeReserved && Name == "RESERVED"))
                 {
                     return null;
                 }
@@ -967,16 +909,9 @@ namespace RFD.RFD900
 
                 if (n < Line.Length)
                 {
-                    switch (Line[n])
-                    {
-                        case '\r':
-                            break;
-                        case '{':
-                            Options = ParseOptions(Line, ref n);
-                            break;
-                        default:
-                            return null;
-                    }
+                    if (Line[n] != '{') return null;
+                    Options = ParseOptions(Line, ref n);
+                    if (n != Line.Length - 1) return null;
                 }
 
                 return new TSetting(Designator, Name, Range, Value, 
@@ -989,44 +924,33 @@ namespace RFD.RFD900
         }
 
         /// <summary>
-        /// Parse an ATI5 response line to a TShortSetting.
+        /// Parse only the numeric values actually returned by this modem, without issuing commands.
+        /// Register numbers may be sparse. Conflicting rows or broken replies invalidate the snapshot.
         /// </summary>
-        /// <param name="Line"></param>
-        /// <returns></returns>
-        TShortSetting ParseATI5ResponseLine(string Line)
+        public static bool TryParseSettingsSnapshot(string response, out Dictionary<string, TBaseSetting> settings)
         {
-            try
+            settings = new Dictionary<string, TBaseSetting>();
+            var parsed = new Dictionary<string, TBaseSetting>();
+            var registers = new Dictionary<string, string>();
+            foreach (var raw in (response ?? "").Split('\n', '\r'))
             {
-                int n = 0;
-                string Designator = ParseDesignator(Line, ref n);
-                if (Designator == null)
-                {
-                    return null;
-                }
+                var line = TrimSettingLine(raw);
+                if (line.Length == 0 || line == "ATI5" || line == "RTI5" || line == "OK") continue;
+                var item = ParseSettingLine(line, true);
+                if (item == null) return false;
+                string name;
+                if (registers.TryGetValue(item.Designator, out name) && name != item.Name) return false;
+                registers[item.Designator] = item.Name;
+                if (item.Name == "RESERVED") continue;
 
-                n++;
-                string Name = ParseName(Line, ref n);
-                if (Name == null || Name.Length == 0)
-                {
-                    return null;
-                }
-                if (Line[n] != '=')
-                {
-                    return null;
-                }
-                n++;
-
-                int Value;
-                if (!ParseValue(Line, ref n, out Value))
-                {
-                    return null;
-                }
-                return new TShortSetting(Designator, Name, Value);
+                TBaseSetting previous;
+                if (parsed.TryGetValue(item.Name, out previous) &&
+                    (previous.Designator != item.Designator || ((TSetting)previous).Value != item.Value))
+                    return false;
+                parsed[item.Name] = item;
             }
-            catch
-            {
-                return null;
-            }
+            settings = parsed;
+            return settings.Count != 0;
         }
 
         TSetting.TOption[] GetBaudRateOptionsGivenRawBaudRates(int[] Rates)
@@ -1048,74 +972,38 @@ namespace RFD.RFD900
                         new int[] { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800 });
                 default:
                     return GetBaudRateOptionsGivenRawBaudRates(
-                        new int[] { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200});
+                        new int[] { 1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200, 230400 });
             }
         }
 
         /// <summary>
-        /// Parse an ATI5 query response, into a list of settings.  Settings may contain the options
-        /// available.
+        /// Use ranges and option labels as hints only. The target modem supplies the
+        /// register number and value even when its own metadata is unavailable.
         /// </summary>
-        /// <param name="ATI5Response">The full ATI5 query response.  Must not be null.</param>
-        /// <returns>A dictionary of settings found, with name as key.  Never null.</returns>
-        Dictionary<string, TBaseSetting> ParseATI5QueryResponse(string ATI5Response,
-            Dictionary<string, TBaseSetting> Dict)
+        static TSetting WithMetadata(TShortSetting value, TSetting description)
         {
-            foreach (var Line in ATI5Response.Split('\n', '\r'))
-            {
-                var S = ParseATI5QueryResponseLine(Line);
-                if (S != null)
-                {
-                    Dict[S.Name] = S;
-                }
-            }
-
-            return Dict;
-        }
-
-        Dictionary<string, TShortSetting> ParseATI5Response(string ATI5Response,
-            Dictionary<string, TShortSetting> Dict)
-        {
-            foreach (var Line in ATI5Response.Split('\n', '\r'))
-            {
-                var S = ParseATI5ResponseLine(Line);
-                if (S != null)
-                {
-                    Dict[S.Name] = S;
-                }
-            }
-
-            return Dict;
+            var setting = description == null
+                ? new TSetting(value.Designator, value.Name, null, value.Value, null, GetIncrement(value.Name))
+                : (TSetting)description.Clone();
+            setting.Name = value.Name;
+            setting.Designator = value.Designator;
+            setting.Value = value.Value;
+            return setting;
         }
 
         TTextSetting GetEncryptionKey(bool Remote)
         {
-            string Temp = _ATCClient.DoQuery((Remote ? "R" : "A") + "T&E?", true);
-
-            if (!Temp.Contains("OK") && !Temp.Contains("ERROR"))
-            {
-                foreach (char c in Temp)
-                {
-                    if (!RFDLib.Text.CheckIsHexNumeral(c))
-                    {
-                        return null;
-                    }
-                }
-
-                var Result = new TTextSetting();
-                Result.Designator = "&E";
-                Result.Name = ENC_KEY_SETTING_NAME;
-                Result.Text = Temp;
-
-                return Result;
-            }
-
-            return null;
+            var key = _ATCClient.DoQuery((Remote ? "R" : "A") + "T&E?", true)?.Trim();
+            if (string.IsNullOrEmpty(key)) return null;
+            foreach (char c in key)
+                if (!RFDLib.Text.CheckIsHexNumeral(c)) return null;
+            return new TTextSetting { Designator = "&E", Name = ENC_KEY_SETTING_NAME, Text = key };
         }
 
+        internal bool LastSnapshotIncomplete { get; private set; }
+
         /// <summary>
-        /// Parse the ATI5? and ATI5 responses to get a set of settings objects.  Settings are only returned if they're
-        /// in the ATI5QResponse, or Ranges.
+        /// Parse an ATI5/RTI5 snapshot and merge optional per-setting descriptions by name.
         /// </summary>
         /// <param name="ATI5QResponse">The ATI5? response</param>
         /// <param name="Board">The board</param>
@@ -1128,43 +1016,43 @@ namespace RFD.RFD900
             Dictionary<string, TBaseSetting> Ranges, out bool UseRanges)
         {
             UseRanges = false;
+            LastSnapshotIncomplete = true;
+            Dictionary<string, TBaseSetting> values;
+            if (!TryParseSettingsSnapshot(ATI5Response, out values)) return values;
 
-            Dictionary<string, TBaseSetting> Result = new Dictionary<string, TBaseSetting>();
-            ParseATI5QueryResponse(ATI5QResponse, Result);
-
-            if (Result.Count == 0)
+            var descriptions = new Dictionary<string, TSetting>();
+            foreach (var line in (ATI5QResponse ?? "").Split('\n', '\r'))
             {
-                UseRanges = true;
+                var description = ParseATI5QueryResponseLine(line);
+                if (description != null) descriptions[description.Name] = description;
             }
-            else
+
+            // Some SiK versions answer I5? with another snapshot. A longer reply
+            // signals a truncated I5, but cannot supply missing writable registers.
+            LastSnapshotIncomplete = descriptions.Keys.Any(name => !values.ContainsKey(name));
+            var Result = new Dictionary<string, TBaseSetting>();
+            foreach (var pair in values)
             {
-                string SerialName = "SERIAL_SPEED";
-                if (Result.ContainsKey(SerialName) && Result[SerialName] is TSetting)
+                var value = (TSetting)pair.Value;
+                TSetting description;
+                if (!descriptions.TryGetValue(pair.Key, out description))
                 {
-                    if (((TSetting)Result[SerialName]).Options == null)
+                    // Some versions of RFD900x truncate RTI5? before the last settings.
+                    TBaseSetting alternate;
+                    if (Ranges != null && Ranges.TryGetValue(pair.Key, out alternate) && alternate is TSetting)
                     {
-                        ((TSetting)Result[SerialName]).Options = GetDefaultBaudRateSettingForBoard(Board);
+                        description = (TSetting)alternate;
+                        UseRanges = true;
+                    }
+                    else if (!_DefaultSettings.TryGetValue(pair.Key, out description))
+                    {
+                        description = value;
                     }
                 }
-            }
-
-            //The code below is all done to work-around the case of SiK RFD900x 3.07 bug in 
-            //which are RTI5? commands response is cut-off for settings S21 through S23.  
-            Dictionary<string, TShortSetting> ShortSettings = new Dictionary<string, TShortSetting>();
-            ParseATI5Response(ATI5Response, ShortSettings);
-
-            if (UseRanges && (Ranges != null))
-            {
-                Result = CopySettingsButUseDifferentRanges(ShortSettings, Ranges);
-            }
-
-            foreach (var kvp in _DefaultSettings)
-            {
-                if (ShortSettings.ContainsKey(kvp.Key) && !Result.ContainsKey(kvp.Key))
-                {
-                    kvp.Value.Value = ShortSettings[kvp.Key].Value;
-                    Result[kvp.Key] = kvp.Value;
-                }
+                var setting = WithMetadata(value, description);
+                if (pair.Key == "SERIAL_SPEED" && setting.Options == null)
+                    setting.Options = GetDefaultBaudRateSettingForBoard(Board);
+                Result.Add(pair.Key, setting);
             }
 
             //If the result contains a nodeid and nodedestination parameter, it's multipoint firmware
@@ -1226,12 +1114,9 @@ namespace RFD.RFD900
 
             foreach (var kvp in Values)
             {
-                if (Settings.ContainsKey(kvp.Key) && Settings[kvp.Key] is TSetting)
-                {
-                    var S = (TSetting)Settings[kvp.Key].Clone();
-                    S.Value = kvp.Value.Value;
-                    Result[kvp.Key] = S;
-                }
+                TBaseSetting description;
+                Settings.TryGetValue(kvp.Key, out description);
+                Result[kvp.Key] = WithMetadata(kvp.Value, description as TSetting);
             }
 
             return Result;
@@ -1239,22 +1124,21 @@ namespace RFD.RFD900
 
         /// <summary>
         /// Use the newer ATI10 command to assemble the same format string as the old ATI5? command.  
-        /// ATI5? command has been deprecated, and ATI10 is used in its place.  Returns the complete string,
-        /// or null if unsuccessful.
+        /// Partial descriptions can still supplement the separate ATI5 snapshot.
         /// </summary>
-        /// <returns>The complete string, or null if unsuccessful.</returns>
+        /// <returns>The available descriptions, or null if unsupported.</returns>
         public string UseATI10ToGetATI5QueryResponse(bool Remote)
         {
-            int ParamIndex;
+            var registers = new HashSet<string>();
             string Result = "";
             string Prefix = Remote ? "RTI10:" : "ATI10:";
 
-            for (ParamIndex = 0; ; ParamIndex++)
+            for (int ParamIndex = 0; ; ParamIndex++)
             {
                 string Line = ATCClient.DoQuery(Prefix + ParamIndex.ToString(), true);
                 if (RFDLib.Text.Contains(Line, "error") || (Line.Length == 0))
                 {
-                    return null;
+                    return Result.Length == 0 ? null : Result;
                 }
                 else if (RFDLib.Text.Contains(Line, "eof") || !Line.Contains("="))
                 {
@@ -1262,6 +1146,9 @@ namespace RFD.RFD900
                 }
                 else
                 {
+                    int position = 0;
+                    var designator = ParseDesignator(TrimSettingLine(Line), ref position);
+                    if (designator == null || !registers.Add(designator)) return Result;
                     Result += Line + "\r\n";
                 }
             }
@@ -1286,6 +1173,7 @@ namespace RFD.RFD900
 
             var Result = GetSettings(ATI5QR, Board, ATI5Response, Ranges, out UseRanges);
 
+            if (Result.Count == 0) return Result;
             var EncKey = GetEncryptionKey(Remote);
 
             if (EncKey != null)
@@ -1389,6 +1277,7 @@ namespace RFD.RFD900
         public Dictionary<string, TNameAndValue> LoadFromFile(string Path)
         {
             Dictionary<string, TNameAndValue> Result = new Dictionary<string, TNameAndValue>();
+            var pending = new Dictionary<string, TBaseSetting>();
 
             try
             {
@@ -1401,12 +1290,16 @@ namespace RFD.RFD900
                         var NV = ParseINILine(Line);
                         if (NV != null && _Settings.ContainsKey(NV.Name))
                         {
-                            _Settings[NV.Name].SetValueFromString(NV.Value);
+                            var setting = (TBaseSetting)_Settings[NV.Name].Clone();
+                            setting.SetValueFromString(NV.Value);
+                            pending[NV.Name] = setting;
                             Result[NV.Name] = NV;
                         }
                     }
                 }
 
+                // A malformed later line must not leave a partially imported configuration.
+                foreach (var pair in pending) _Settings[pair.Key] = pair.Value;
                 return Result;
             }
             catch
@@ -1513,7 +1406,10 @@ namespace RFD.RFD900
 
         public override void SetValueFromString(string Text)
         {
-            int.TryParse(Text, out this.Value);
+            int parsed;
+            if (!int.TryParse(Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                throw new FormatException("Invalid numeric setting " + Name);
+            Value = parsed;
         }
     }
 
@@ -1543,7 +1439,8 @@ namespace RFD.RFD900
 
         public override object Clone()
         {
-            return new TSetting(Designator, Name, Range, Value, Options, Increment);
+            // Options and ranges contain immutable items. Don't share the mutable array between modems.
+            return new TSetting(Designator, Name, Range, Value, (TOption[])Options?.Clone(), Increment);
         }
 
         public string[] GetOptionNames()
@@ -1639,42 +1536,20 @@ namespace RFD.RFD900
 
             public override int[] GetOptions()
             {
-                int[] list;
-                int index = 0;
-                bool GotEnd = false;
+                if (Max <= Min) return new[] { Min };
 
-                int Min = this.Min;
-                int Max = this.Max;
+                // A wide or malformed device range is still editable. Only materialize a
+                // practical number of menu entries; GetOptionsIncludingValue adds the reading.
+                const int maxMenuEntries = 65536;
+                if (Increment <= 0) return new[] { Min, Max };
+                long span = (long)Max - Min;
+                long intervals = (span - 1) / Increment + 1;
+                if (intervals >= maxMenuEntries) return new[] { Min, Max };
 
-                //Prevent exception for the case of the modem firmware erroneously specifiying a range in which max is less than min.
-                if (Max < Min)
-                {
-                    Max = Min;
-                }
-
-                if (Min == Max)
-                {
-                    list = new int[1];
-                }
-                else
-                {
-                    list = new int[((Max - Min - 1) / Increment) + 2];
-                }
-
-                for (var a = Min; a <= Max; a += Increment)
-                {
-                    if (a == Max)
-                    {
-                        GotEnd = true;
-                    }
-                    list[index++] = a;
-                }
-
-                if (!GotEnd)
-                {
-                    list[index++] = Max;
-                }
-
+                var list = new int[(int)intervals + 1];
+                for (int i = 0; i < list.Length - 1; i++)
+                    list[i] = (int)(Min + (long)i * Increment);
+                list[list.Length - 1] = Max;
                 return list;
             }
         }

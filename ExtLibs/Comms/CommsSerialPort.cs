@@ -321,6 +321,15 @@ namespace MissionPlanner.Comms
             }
         }
 
+        public static bool IsWindowsComPort(string name)
+        {
+            if (name == null || name.Length < 4 || !name.StartsWith("COM", StringComparison.OrdinalIgnoreCase))
+                return false;
+            for (int i = 3; i < name.Length; i++)
+                if (name[i] < '0' || name[i] > '9') return false;
+            return true;
+        }
+
         public static Func<List<string>> GetCustomPorts;
 
         public static string GetNiceName(string port)
@@ -517,23 +526,22 @@ namespace MissionPlanner.Comms
             {
             }
 
-            base.DtrEnable = false;
-            base.RtsEnable = false;
-
-            Thread.Sleep(50);
-
-            base.DtrEnable = true;
-            base.RtsEnable = true;
-
-            Thread.Sleep(50);
-
             try
             {
-                if (!open)
-                    Close();
+                base.DtrEnable = false;
+                base.RtsEnable = false;
+                Thread.Sleep(50);
+                base.DtrEnable = true;
+                base.RtsEnable = true;
+                Thread.Sleep(50);
             }
-            catch
+            finally
             {
+                if (!open)
+                {
+                    try { Close(); }
+                    catch (Exception ex) { log.Warn("Closing temporary DTR connection", ex); }
+                }
             }
 
             Console.WriteLine("toggleDTR done " + IsOpen);

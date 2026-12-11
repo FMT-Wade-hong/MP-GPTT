@@ -6,7 +6,7 @@ $hudType=$controls.GetType('MissionPlanner.Controls.HUD',$true)
 if($hudType.GetNestedType('DisplayAngle',[Reflection.BindingFlags]'NonPublic')) { throw 'Experimental interpolation remains' }
 if($hudType.GetMethod('SetAttitudeSource')) { throw 'Experimental feed remains' }
 $source=Get-Content "$PSScriptRoot/../ExtLibs/Controls/HUD.cs" -Raw
-if(!$source.Contains('TotalMilliseconds < 30 && (_bgimage == null)')) { throw 'Default redraw limit changed' }
+if(!$source.Contains('now - lastPaintTimestamp < Stopwatch.Frequency * 30 / 1000 && _bgimage == null')) { throw 'Default redraw limit changed' }
 $designer=Get-Content "$PSScriptRoot/../GCSViews/FlightData.Designer.cs" -Raw
 foreach($property in @('roll','pitch','heading')) {
     if(!$designer.Contains('Binding("'+$property+'", this.bindingSourceHud')) { throw "Default binding absent: $property" }

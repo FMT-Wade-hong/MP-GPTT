@@ -106,7 +106,8 @@ if ($service -match '\.setParam\(') { throw 'Refresh must never write' }
 $scoped = $service.Substring($service.IndexOf('internal static async Task RefreshAsync'))
 if ($scoped -match 'getParamList\(') { throw 'Scoped refresh must not download full table' }
 if ([regex]::Matches($service,'\.getParamList\(').Count -ne 1 -or !$service.Contains('link.LastParamListSucceeded')) { throw 'Explicit full reload/cancel guard missing' }
-foreach ($required in @('Gate.Wait(0)','Gate.Release()','page.VisibleChanged += hidden','page.Disposed += disposed','vehicle.cs.armed','link.giveComport','link.IsLogDownloadActive','hasChanges','await Task.Run')) {
+if ($service -match '\.cs\.armed\b') { throw 'Arming must not disable or interrupt manual parameter refresh' }
+foreach ($required in @('Gate.Wait(0)','Gate.Release()','page.VisibleChanged += hidden','page.Disposed += disposed','ReferenceEquals(link.BaseStream, stream)','link.giveComport','link.IsLogDownloadActive','hasChanges','await Task.Run')) {
     if (!$service.Contains($required)) { throw "Missing refresh guard: $required" }
 }
 $configuration = Join-Path $PSScriptRoot '../GCSViews/ConfigurationView'
@@ -116,8 +117,9 @@ $loading = Get-Content (Join-Path $configuration 'ConfigParamLoading.cs') -Raw
 $raw = Get-Content (Join-Path $configuration 'ConfigRawParams.cs') -Raw
 if (!$loading.Contains('FmtPageParameterRefresh.ReloadAll') -or !$raw.Contains('FmtPageParameterRefresh.ReloadAll')) { throw 'Loading/full parameter table must offer a real full reload' }
 if (!$loading.Contains('TotalReported <= 0')) { throw 'Empty cache mistaken for completed download' }
+if ($raw -match '\.TotalReported\s*=\s*MainV2\.comPort\.MAV\.param\.TotalReceived') { throw 'An incomplete parameter list was marked complete' }
 $main = Get-Content (Join-Path $PSScriptRoot '../MainV2.cs') -Raw
 if ($main -notmatch 'keyData == Keys.F5\)[\s\S]{0,160}FmtPageParameterRefresh.TryRefreshVisible') { throw 'F5 not scoped' }
-$transport = Get-Content (Join-Path $PSScriptRoot '../ExtLibs/ArduPilot/Mavlink/MAVLinkInterface.cs') -Raw
-if (!$transport.Contains('finally { Interlocked.Decrement(ref activeLogDownloads); }')) { throw 'Log busy state not cleared on completion/error' }
+$transport = Get-Content (Join-Path $PSScriptRoot '../ExtLibs/ArduPilot/Mavlink/MAVLinkInterface.Logs.cs') -Raw
+if ($transport -notmatch 'finally\s*\{[^}]*Interlocked\.Exchange\(ref link\.activeLogDownloads, 0\)') { throw 'Log busy state not cleared on completion/error' }
 'PASS: bound-name dedup, visible rows and scrolling, OSD selected-tab isolation, asynchronous paced reads, cancellation, target change, timeout abort, read-only guards, no setup full downloads, scoped F5'
