@@ -466,9 +466,8 @@ public class Win32DeviceMgmt
                 }
                 catch (Exception e)
                 {
-                    log.Error(e);
-                    iMemberIndex++;
-                    continue;
+                    log.Debug("Device description unavailable for " + deviceInfo.name, e);
+                    deviceInfo.description = string.Empty;
                 }
 
                 try
@@ -478,21 +477,11 @@ public class Win32DeviceMgmt
                 }
                 catch (Exception e)
                 {
-                    log.Error(e);
-                    iMemberIndex++;
-                    continue;
+                    log.Debug("Hardware ID unavailable for " + deviceInfo.name, e);
+                    deviceInfo.hardwareid = string.Empty;
                 }
 
-                foreach (SPDRP prop in Enum.GetValues(typeof(SPDRP)))
-                {
-                    try
-                    {
-                        //log.Info((SPDRP)prop + ": " + GetDeviceDescription(hDeviceInfoSet, deviceInfoData, (SPDRP)prop));
-                    }
-                    catch
-                    {
-                    }
-                }
+                deviceInfo.usbLocation = GetUsbLocation(hDeviceInfoSet, deviceInfoData);
 
                 //https://github.com/tpn/winsdk-10/blob/master/Include/10.0.10240.0/shared/devpkey.h
 
@@ -607,6 +596,21 @@ public class Win32DeviceMgmt
 
         string deviceName = deviceNameBuf.ToString();
         return deviceName;
+    }
+
+    private static string GetUsbLocation(IntPtr set, SP_DEVINFO_DATA device)
+    {
+        // The first location path names the socket. Composite interfaces add #USBMI(n).
+        var paths = new StringBuilder(2048);
+        if (!SetupDiGetDeviceRegistryProperty(set, ref device, SPDRP.SPDRP_LOCATION_PATHS,
+                out _, paths, (uint)paths.Capacity * sizeof(char), out _))
+            return null;
+
+        string path = paths.ToString();
+        if (path.IndexOf("#USB(", StringComparison.OrdinalIgnoreCase) < 0)
+            return null;
+        int suffix = path.IndexOf("#USBMI(", StringComparison.OrdinalIgnoreCase);
+        return suffix < 0 ? path : path.Substring(0, suffix);
     }
 
     private static string GetDeviceDescription(IntPtr hDeviceInfoSet, SP_DEVINFO_DATA deviceInfoData, SPDRP property)

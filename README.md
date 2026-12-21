@@ -1,4 +1,4 @@
-# FeiMaoTecPlanner V1.3.1
+# FeiMaoTecPlanner V1.3.2
 
 <p align="center">
   <a href="https://www.feimaotec.com"><img src="FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="420"></a>
@@ -10,37 +10,36 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip"><strong>下載 FMTPlanner V1.3.1（Windows ZIP）</strong></a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip"><strong>下載 FMTPlanner V1.3.2（Windows ZIP）</strong></a>
   ·
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip.sha256">SHA-256 校驗檔</a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip.sha256">SHA-256 校驗檔</a>
   ·
   <a href="README-FMT.md">繁體中文圖文操作手冊</a>
   ·
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1">版本發布頁</a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.2">版本發布頁</a>
 </p>
 
-![Version](https://img.shields.io/badge/version-V1.3.1-22a9dc)
+![Version](https://img.shields.io/badge/version-V1.3.2-22a9dc)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078d4)
 ![Package](https://img.shields.io/badge/package-portable%20ZIP-35a853)
 ![Language](https://img.shields.io/badge/UI-English%20%7C%20繁體中文-f0ad00)
 
-## V1.3.1 主要更新
+## V1.3.2 主要更新
 
-| 項目 | 本版變更 |
-|---|---|
-| 飛控系統編號 | 修正飛控以新編號回覆卻顯示寫入失敗的問題。變更 `MAV_SYSID` 或 `SYSID_THISMAV` 後，請重新連線核對新編號。 |
-| 參數與 PID | 批次寫入時最後才變更系統編號，未確認的修改會保留。解鎖狀態下也能調整 PID，寫入後會讀回核對。 |
-| 姿態儀與紀錄 | 改善 HUD 在切頁、重連或繪圖失敗後停止更新的問題。LOG 檔案大小與預期不符時會顯示暫存檔位置，遇到同名檔案時自動改名。 |
-| 3D 地圖 | 修正開啟 3D 地圖時快速調整視窗大小，偶爾停止繪圖並退回 2D 的問題。 |
-| COM 與數傳 | 改善序列埠掃描與重連。[3DR／SiK 設定](FMT/SIK-SETTINGS.md)只寫入修改過的欄位，分別核對本機與遠端的讀值和儲存結果。 |
-| 車／船模式 | STEERING 顯示「輔助駕駛」，SMART_RTL 顯示「循跡返航」。 |
+**對照機架圖，找出接錯的馬達。** 單顆測試後，在圖上點選實際轉動的馬達，或在清單按「這一顆」。位置不同時，先核對兩個 Servo 輸出的原值與新值，再按「套用交換」。[查看操作步驟](README-FMT.md#核對馬達位置與輸出)
 
-[V1.3.1 發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.1.md) · [完整更新紀錄](CHANGELOG-FMT.md)
+![Quad X 模擬畫面，橘色標出測試中的馬達 A，左側列出位置、旋向及 Servo 輸出](FMT/ManualImages/motor-setup-v132.png)
 
-## 快速開始
+- **馬達設定**支援直接輸入解鎖旋轉值和飛行最低旋轉值。小視窗仍可顯示四軸清單，三旋翼偏航舵機有獨立標示。
+- **連線與停止命令**會核對原本的 COM 埠和機體。修正等候寫入時換埠可能誤送命令，以及交換期間按停止後切頁可能遺失停止要求的問題。
+- **韌體安裝**可辨識 ARK FMU v6X.x，並在 Windows 提供 USB 位置時追蹤進入 Bootloader 後變更的 COM 編號。
 
-1. 下載 [FMTPlanner-V1.3.1.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip)，將 ZIP **完整解壓縮**到可寫入的資料夾。
-2. 在解壓縮後的資料夾執行 **FMTPlanner-V1.3.1.exe**。初次使用請參閱[登入說明](README-FMT.md#下載啟動與登入)並變更預設密碼。
+本版使用模擬通訊驗證，涵蓋 75 種內建機架。實體馬達與飛控刷寫尚待實機驗證。[發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.2.md) · [完整更新紀錄](CHANGELOG-FMT.md)
+
+## 正式版快速開始
+
+1. 下載 [FMTPlanner-V1.3.2.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip)，將 ZIP **完整解壓縮**到可寫入的資料夾。
+2. 在解壓縮後的資料夾執行 **FMTPlanner-V1.3.2.exe**。初次使用請參閱[登入說明](README-FMT.md#下載啟動與登入)並變更預設密碼。
 3. 在右上角選擇飛控的 COM 埠與傳輸速率，按 **CONNECT／連線**。
 4. 若要同時使用多個 COM 埠，在上方主選單圖示列按右鍵，選 **Connection Options** 加入另一條鏈路。從右上角下拉選單切換機體，核對埠名與系統編號。[多 COM 操作說明](README-FMT.md#多個-com-埠與系統編號)
 
@@ -48,8 +47,8 @@
 
 | 項目 | 內容 |
 |---|---|
-| 軟體名稱 | **FeiMaoTecPlanner V1.3.1** |
-| 執行檔 | 可攜版 `FMTPlanner-V1.3.1.exe`，自行建置時為 `FMTPlanner.exe` |
+| 軟體名稱 | **FeiMaoTecPlanner V1.3.2** |
+| 執行檔 | 可攜版 `FMTPlanner-V1.3.2.exe`，自行建置時為 `FMTPlanner.exe` |
 | 公司／品牌 | **FMT 飛貓科技** |
 | 基礎專案 | ArduPilot Mission Planner |
 | 支援系統 | Windows |
@@ -58,7 +57,13 @@
 | 介面語言 | 預設英文，可使用繁體中文 |
 
 <details>
-<summary>歷史版本功能與驗證紀錄（V1.3.0 及更早版本）</summary>
+<summary>歷史版本功能與驗證紀錄（V1.3.1 及更早版本）</summary>
+
+## V1.3.1 主要更新
+
+改善飛控系統編號寫入、PID 調校、HUD 重繪、3D 地圖、LOG 下載、COM 重連及[3DR／SiK 設定](FMT/SIK-SETTINGS.md)。車船模式中 STEERING 顯示「輔助駕駛」，SMART_RTL 顯示「循跡返航」。
+
+[V1.3.1 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1) · [V1.3.1 發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.1.md)
 
 ## V1.3.0 主要更新
 
@@ -215,8 +220,8 @@
 
 ## 文件與下載
 
-- [V1.3.1 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1)
-- [Windows 可攜式 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip.sha256)
+- [V1.3.2 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.2)
+- [Windows 可攜式 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip.sha256)
 - [完整繁體中文圖文操作手冊](README-FMT.md)
 - [版本變更記錄](CHANGELOG-FMT.md)
 - [FMT 飛貓科技官網](https://www.feimaotec.com)

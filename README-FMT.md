@@ -1,10 +1,27 @@
-# FeiMaoTecPlanner V1.3.1（FMTPlanner）使用手冊
+# FeiMaoTecPlanner V1.3.2（FMTPlanner）使用手冊
 
-**Windows 可攜版**請下載 [FMTPlanner-V1.3.1.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.1.exe`。
+下載 [FMTPlanner-V1.3.2.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.2.exe`。[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.2/FMTPlanner-V1.3.2.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.2.md) · [更新紀錄](CHANGELOG-FMT.md)
 
-[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.1/FMTPlanner-V1.3.1.zip.sha256) · [版本發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.1.md) · [更新紀錄](CHANGELOG-FMT.md)
+## 馬達測試
 
-V1.3.1 修正飛控以新系統編號回覆時誤報寫入失敗的問題，並改善 HUD 重繪、COM 重連和 LOG 下載。若要連接多台飛控或更改編號，請見[多個 COM 埠與系統編號](#多個-com-埠與系統編號)。
+馬達測試頁會顯示目前的 COM 埠、系統編號與通訊狀態。若連線為唯讀，可按「取消此連線唯讀」。先前未送出的測試不會自動執行。若畫面顯示其他站台持有控制權，請查看「接力控制」。切換機體後請重新核對畫面的機體編號及構型。
+
+### 核對馬達位置與輸出
+
+![四軸馬達測試的模擬畫面，右前方馬達 A 與清單中的第一列同步標示](FMT/ManualImages/motor-setup-v132.png)
+
+「全部測試」逐一送出各顆的命令，飛控決定實際轉動時間。「依序測試」把起點與數量交給飛控執行。[ArduPilot 三旋翼的偏航舵機](https://github.com/ArduPilot/ardupilot/blob/master/libraries/AP_Motors/AP_MotorsTri.cpp#L252-L303)在標準架位於後側，測試順序為 C。前後反轉架的舵機在前側，測試順序為 B。舵機仍可單獨測試，不會列入馬達位置交換。
+
+1. 請先拆下所有螺旋槳。在左側設定測試油門和秒數，對照右側機架圖。字母表示測試順序，數字是馬達編號。清單中的 Servo 是目前指派的飛控輸出。CW 表示順時針，CCW 表示逆時針。可按「閱讀指南」查看 [ArduPilot 接線圖](https://ardupilot.org/copter/docs/connect-escs-and-motors.html#motor-order-diagrams)。
+2. 按一列的「測試」。收到飛控回覆後，請目視確認轉動位置及旋向。在圖上點選實際轉動的馬達，或按該列的「這一顆」。可按「再測一次」重測。沒有可核對的位置或唯一輸出時，仍可測試，頁面不會推測接線。
+3. 位置相符時不寫入。位置不符時，核對下方兩筆 `SERVOx_FUNCTION` 的原值與新值，按「套用交換」才會依序寫入。若中斷，第一筆可能已生效，請重讀並核對兩筆參數。完成後逐一複測。交換輸出不會改變馬達旋轉方向。
+4. 「取消」只放棄辨識或交換預覽。如要停止馬達，請按「停止全部馬達」。低速旋轉設定使用飛控參數原值，各欄按「寫入」後才會傳送。
+
+## ARK 韌體安裝與連線
+
+安裝 ARK FMU v6X.x 韌體時，請選擇飛控的 MAVLink 埠。若顯示多個韌體選項，請核對所需的 `ARKV6X` 或 `ARKV6X-bdshot`。重新連接時請沿用同一個 USB 插孔，方便程式追蹤新的 COM 編號。
+
+若要連接多台飛控或更改編號，請見[多個 COM 埠與系統編號](#多個-com-埠與系統編號)。
 
 <details>
 <summary>既有功能與先前版本的變更說明</summary>
@@ -33,7 +50,7 @@ V1.2.6 另依實際錯誤日誌修正設定檔競爭造成啟動失敗、3D 地�
 
 右上角衛星資訊收到第二組 GPS 狀態時會並列兩組，各有衛星數、定位狀態及 H／V 精度因子。正常（3D 及以上）時第一組綠色、第二組黃色；無 GPS／未定位以紅色警示，2D 定位為黃色，警示優先於兩組識別色。第二組未定位仍顯示；沒有第二組時收回欄位，斷線時顯示灰色未連線。顏色依定位狀態判斷，沒有固定的衛星顆數門檻。
 
-馬達測試等待飛控回覆期間會暫停接受新的單顆／全部／依序測試點擊，避免命令累積與介面卡住；回覆完成或失敗後恢復按鈕。「全部停止」仍可操作，會取消後續啟動及重試，待當前命令讀取結束後送出停止；重複按停止不會堆積命令。按鈕恢復代表命令處理已結束，實際馬達運轉仍依設定秒數及飛控狀態。原有移除槳葉提示與批次測試確認保留。
+等待飛控回覆時，重複按測試鍵不會累積命令。「停止全部馬達」會取消後續啟動及重試，待目前命令結束後送出停止。若正在交換輸出，程式會等兩筆寫入結束、通訊埠釋放後再送出停止命令。重複按停止只會處理一次。按鈕恢復代表命令處理已結束，實際馬達運轉仍依設定秒數及飛控狀態。
 
 V1.2.3 內建全台 CAA 5,082 筆離線空域底稿，可透過「CAA 資料／更新」手動更新；HOME 顯示半徑支援 1～500 KM（預設 5 KM），縮放 10～18 級才顯示。顯示設定不會停用航線安全檢查；衛星底圖仍需網路或既有快取，飛行前須核對官方最新公告。
 
@@ -124,9 +141,9 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 
 ![FMTPlanner V1.1.6 登入畫面](FMT/Assets/fmt-login-v111.png)
 
-1. 從 [V1.3.1 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.1)下載 `FMTPlanner-V1.3.1.zip` 和 `FMTPlanner-V1.3.1.zip.sha256`。在下載資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.1.zip -Algorithm SHA256`。結果中的 Hash 應與校驗檔第一欄相同，英文字母大小寫可忽略。
+1. 從 [V1.3.2 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.2)下載 `FMTPlanner-V1.3.2.zip` 和同名的 `.sha256` 校驗檔。在該資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.2.zip -Algorithm SHA256`，核對結果與校驗檔第一欄是否相同。
 2. 將 ZIP 完整解壓縮到可寫入的資料夾，不要直接在壓縮檔內執行。
-3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.1.exe`。
+3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.2.exe`。
 4. 在登入畫面輸入預設帳號與密碼：
 
    - 帳號：`FMT`

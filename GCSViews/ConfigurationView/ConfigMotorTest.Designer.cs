@@ -1,186 +1,201 @@
-﻿namespace MissionPlanner.GCSViews.ConfigurationView
+﻿using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using MissionPlanner.Controls;
+using MissionPlanner.FMT;
+
+namespace MissionPlanner.GCSViews.ConfigurationView
 {
     partial class ConfigMotorTest
     {
-        /// <summary> 
-        /// Required designer variable.
-        /// </summary>
-        private System.ComponentModel.IContainer components = null;
+        private static readonly Color PageColor = Color.FromArgb(30, 31, 33);
+        private static readonly Color CardColor = Color.FromArgb(41, 43, 46);
+        private static readonly Color EdgeColor = Color.FromArgb(65, 67, 70);
+        private static readonly Color Muted = Color.FromArgb(187, 190, 196);
+        private static readonly Color Accent = Color.FromArgb(255, 166, 54);
+        private static readonly Color Ink = Color.FromArgb(241, 242, 244);
+        private static readonly Color Highlight = Color.FromArgb(93, 64, 33);
+        private static readonly Color NormalButton = Color.FromArgb(62, 64, 68);
+        private static readonly Color Red = Color.FromArgb(221, 46, 67);
+        private Font pageFont, boldFont, headingFont;
+        private int fontPixels;
+        private Panel testCard, spinCard, diagramCard, guideCard, warning, tableHeader, footer;
+        private Label title, subtitle, warningText, testTitle, throttleText, durationText, bulkText;
+        private Label spinTitle, armText, minText, frameTitle, guideTitle, guideText, feedback;
+        private Label fmtMotorLinkStatus, fmtMotorHint;
+        private NumericUpDown NUM_thr_percent, NUM_duration;
+        private TextBox armValue, minValue;
+        private FlowLayoutPanel fmtMotorRows;
+        private FmtMotorDiagram fmtMotorDiagram;
+        private MyButton fmtTestAllButton, fmtTestSequenceButton, fmtStopAllButton, fmtMotorEnableWrites;
+        private MyButton but_mot_spin_arm, but_mot_spin_min, fmtMotorApply, fmtMotorCancel, fmtMotorRepeat, guide;
+        private readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000 };
+        private bool layingOut, resizingRows;
 
-        /// <summary> 
-        /// Clean up any resources being used.
-        /// </summary>
-        /// <param name="disposing">true if managed resources should be disposed; otherwise, false.</param>
-        protected override void Dispose(bool disposing)
+        private static GraphicsPath Rounded(Rectangle bounds, int radius)
         {
-            if (disposing && (components != null))
-            {
-                components.Dispose();
-            }
-            base.Dispose(disposing);
+            var path = new GraphicsPath();
+            int d = Math.Min(radius * 2, Math.Min(bounds.Width, bounds.Height));
+            path.AddArc(bounds.Left, bounds.Top, d, d, 180, 90);
+            path.AddArc(bounds.Right - d, bounds.Top, d, d, 270, 90);
+            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
+            path.AddArc(bounds.Left, bounds.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
 
-        #region Component Designer generated code
+        private sealed class Surface : Panel
+        {
+            internal bool Border;
+            internal Color Stroke = EdgeColor;
+            internal Surface() { DoubleBuffered = ResizeRedraw = true; }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if (Border && Width > 4 && Height > 4)
+                {
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    e.Graphics.Clear(PageColor);
+                    using (var path = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 8))
+                    using (var pen = new Pen(Stroke))
+                    using (var brush = new SolidBrush(BackColor))
+                    {
+                        e.Graphics.FillPath(brush, path);
+                        e.Graphics.DrawPath(pen, path);
+                    }
+                }
+                base.OnPaint(e);
+            }
+        }
 
-        /// <summary> 
-        /// Required method for Designer support - do not modify 
-        /// the contents of this method with the code editor.
-        /// </summary>
+        private sealed class MotorButton : MyButton
+        {
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                if (Width < 3 || Height < 3) return;
+                var g = e.Graphics;
+                g.Clear(Parent?.BackColor ?? PageColor);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                var hover = ClientRectangle.Contains(PointToClient(MousePosition));
+                var fill = !Enabled ? Color.FromArgb(49, 51, 54) : !hover ? BackColor :
+                    Control.MouseButtons == System.Windows.Forms.MouseButtons.Left ? ControlPaint.Dark(BackColor, .1f) : ControlPaint.Light(BackColor, .17f);
+                using (var path = Rounded(new Rectangle(0, 0, Width - 1, Height - 1), 5))
+                using (var brush = new SolidBrush(fill))
+                using (var pen = new Pen(Focused && ShowFocusCues ? Accent : ControlPaint.Light(fill, .08f)))
+                {
+                    g.FillPath(brush, path);
+                    g.DrawPath(pen, path);
+                }
+                TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? ForeColor : Color.FromArgb(133, 136, 141),
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+                    TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            }
+        }
+
+        private static Label Caption(Control parent, string text, Color color, bool bold = false) =>
+            new Label { Text = text, Parent = parent, AutoSize = false, AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft, ForeColor = color, Tag = "custom",
+                BackColor = Color.Transparent, UseMnemonic = false, Name = bold ? "heading" : "" };
+
+        private static MotorButton ActionButton(Control parent, string text, EventHandler handler, Color? color = null)
+        {
+            var button = new MotorButton { Parent = parent, Text = text, BackColor = color ?? NormalButton,
+                ForeColor = color == Accent ? PageColor : Ink, UseVisualStyleBackColor = false, Cursor = Cursors.Hand,
+                Margin = Padding.Empty, AutoSize = false };
+            button.Click += handler;
+            return button;
+        }
+
+        private static NumericUpDown NumberEntry(Control parent, string label, int min, int max, int value) =>
+            new NumericUpDown { Parent = parent, AccessibleName = label, Minimum = min, Maximum = max, Value = value,
+                BackColor = NormalButton, ForeColor = Ink, TextAlign = HorizontalAlignment.Right,
+                BorderStyle = BorderStyle.FixedSingle, AutoSize = false };
+
+        private static TextBox SpinEntry(Control parent, string name) =>
+            new TextBox { Parent = parent, AccessibleName = name, TextAlign = HorizontalAlignment.Right,
+                BackColor = NormalButton, ForeColor = Ink, BorderStyle = BorderStyle.FixedSingle };
+
         private void InitializeComponent()
         {
-            System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(ConfigMotorTest));
-            this.NUM_thr_percent = new System.Windows.Forms.NumericUpDown();
-            this.label1 = new System.Windows.Forms.Label();
-            this.label2 = new System.Windows.Forms.Label();
-            this.linkLabel1 = new System.Windows.Forms.LinkLabel();
-            this.NUM_duration = new System.Windows.Forms.NumericUpDown();
-            this.label3 = new System.Windows.Forms.Label();
-            this.groupBox1 = new System.Windows.Forms.GroupBox();
-            this.label5 = new System.Windows.Forms.Label();
-            this.but_mot_spin_min = new MissionPlanner.Controls.MyButton();
-            this.label4 = new System.Windows.Forms.Label();
-            this.but_mot_spin_arm = new MissionPlanner.Controls.MyButton();
-            this.FrameClass = new System.Windows.Forms.Label();
-            this.FrameType = new System.Windows.Forms.Label();
-            ((System.ComponentModel.ISupportInitialize)(this.NUM_thr_percent)).BeginInit();
-            ((System.ComponentModel.ISupportInitialize)(this.NUM_duration)).BeginInit();
-            this.groupBox1.SuspendLayout();
-            this.SuspendLayout();
-            // 
-            // NUM_thr_percent
-            // 
-            resources.ApplyResources(this.NUM_thr_percent, "NUM_thr_percent");
-            this.NUM_thr_percent.Minimum = new decimal(new int[] {
-            100,
-            0,
-            0,
-            -2147483648});
-            this.NUM_thr_percent.Name = "NUM_thr_percent";
-            this.NUM_thr_percent.Value = new decimal(new int[] {
-            5,
-            0,
-            0,
-            0});
-            // 
-            // label1
-            // 
-            resources.ApplyResources(this.label1, "label1");
-            this.label1.Name = "label1";
-            // 
-            // label2
-            // 
-            resources.ApplyResources(this.label2, "label2");
-            this.label2.Name = "label2";
-            // 
-            // linkLabel1
-            // 
-            resources.ApplyResources(this.linkLabel1, "linkLabel1");
-            this.linkLabel1.Name = "linkLabel1";
-            this.linkLabel1.TabStop = true;
-            this.linkLabel1.LinkClicked += new System.Windows.Forms.LinkLabelLinkClickedEventHandler(this.linkLabel1_LinkClicked);
-            // 
-            // NUM_duration
-            // 
-            resources.ApplyResources(this.NUM_duration, "NUM_duration");
-            this.NUM_duration.Maximum = new decimal(new int[] {
-            999,
-            0,
-            0,
-            0});
-            this.NUM_duration.Name = "NUM_duration";
-            this.NUM_duration.Value = new decimal(new int[] {
-            2,
-            0,
-            0,
-            0});
-            // 
-            // label3
-            // 
-            resources.ApplyResources(this.label3, "label3");
-            this.label3.Name = "label3";
-            // 
-            // groupBox1
-            // 
-            resources.ApplyResources(this.groupBox1, "groupBox1");
-            this.groupBox1.Controls.Add(this.FrameType);
-            this.groupBox1.Controls.Add(this.FrameClass);
-            this.groupBox1.Controls.Add(this.label5);
-            this.groupBox1.Controls.Add(this.but_mot_spin_min);
-            this.groupBox1.Controls.Add(this.label4);
-            this.groupBox1.Controls.Add(this.but_mot_spin_arm);
-            this.groupBox1.Controls.Add(this.label1);
-            this.groupBox1.Controls.Add(this.label3);
-            this.groupBox1.Controls.Add(this.NUM_thr_percent);
-            this.groupBox1.Controls.Add(this.NUM_duration);
-            this.groupBox1.Controls.Add(this.label2);
-            this.groupBox1.Controls.Add(this.linkLabel1);
-            this.groupBox1.Name = "groupBox1";
-            this.groupBox1.TabStop = false;
-            // 
-            // label5
-            // 
-            resources.ApplyResources(this.label5, "label5");
-            this.label5.Name = "label5";
-            // 
-            // but_mot_spin_min
-            // 
-            resources.ApplyResources(this.but_mot_spin_min, "but_mot_spin_min");
-            this.but_mot_spin_min.Name = "but_mot_spin_min";
-            this.but_mot_spin_min.TextColorNotEnabled = System.Drawing.Color.FromArgb(((int)(((byte)(64)))), ((int)(((byte)(87)))), ((int)(((byte)(4)))));
-            this.but_mot_spin_min.UseVisualStyleBackColor = true;
-            this.but_mot_spin_min.Click += new System.EventHandler(this.but_mot_spin_min_Click);
-            // 
-            // label4
-            // 
-            resources.ApplyResources(this.label4, "label4");
-            this.label4.Name = "label4";
-            // 
-            // but_mot_spin_arm
-            // 
-            resources.ApplyResources(this.but_mot_spin_arm, "but_mot_spin_arm");
-            this.but_mot_spin_arm.Name = "but_mot_spin_arm";
-            this.but_mot_spin_arm.TextColorNotEnabled = System.Drawing.Color.FromArgb(((int)(((byte)(64)))), ((int)(((byte)(87)))), ((int)(((byte)(4)))));
-            this.but_mot_spin_arm.UseVisualStyleBackColor = true;
-            this.but_mot_spin_arm.Click += new System.EventHandler(this.but_mot_spin_arm_Click);
-            // 
-            // FrameClass
-            // 
-            resources.ApplyResources(this.FrameClass, "FrameClass");
-            this.FrameClass.Name = "FrameClass";
-            // 
-            // FrameType
-            // 
-            resources.ApplyResources(this.FrameType, "FrameType");
-            this.FrameType.Name = "FrameType";
-            // 
-            // ConfigMotorTest
-            // 
-            resources.ApplyResources(this, "$this");
-            this.Controls.Add(this.groupBox1);
-            this.Name = "ConfigMotorTest";
-            ((System.ComponentModel.ISupportInitialize)(this.NUM_thr_percent)).EndInit();
-            ((System.ComponentModel.ISupportInitialize)(this.NUM_duration)).EndInit();
-            this.groupBox1.ResumeLayout(false);
-            this.groupBox1.PerformLayout();
-            this.ResumeLayout(false);
-            this.PerformLayout();
-
+            SuspendLayout();
+            Name = "ConfigMotorTest";
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AutoScaleMode = AutoScaleMode.None;
+            BackColor = PageColor;
+            ForeColor = Ink;
+            Size = new Size(1080, 720);
+            title = Caption(this, "馬達設定", Ink);
+            subtitle = Caption(this, "逐一測試馬達，核對安裝位置、旋轉方向與輸出通道。", Muted);
+            fmtMotorLinkStatus = Caption(this, "", Muted);
+            fmtMotorLinkStatus.TextAlign = ContentAlignment.MiddleRight;
+            fmtMotorEnableWrites = ActionButton(this, "取消此連線唯讀", EnableFmtMotorWrites);
+            fmtMotorEnableWrites.Visible = false;
+            warning = new Surface { Parent = this, BackColor = Color.FromArgb(61, 35, 40),
+                Stroke = Color.FromArgb(157, 58, 72), Border = true };
+            warningText = Caption(warning, "測試前請先拆下所有螺旋槳。按下測試後馬達可能立即轉動，請保持周圍淨空。", Color.FromArgb(255, 217, 221));
+            warning.Paint += PaintWarning;
+            testCard = Card();
+            testTitle = Caption(testCard, "測試設定", Ink, true);
+            throttleText = Caption(testCard, "測試油門  (%)", Ink);
+            durationText = Caption(testCard, "持續時間  (秒)", Ink);
+            bulkText = Caption(testCard, "全部馬達", Ink);
+            NUM_thr_percent = NumberEntry(testCard, throttleText.Text, -100, 100, 5);
+            NUM_duration = NumberEntry(testCard, durationText.Text, 0, 999, 2);
+            fmtTestAllButton = ActionButton(testCard, "全部測試", but_TestAll);
+            fmtTestSequenceButton = ActionButton(testCard, "依序測試", but_TestAllSeq);
+            testCard.Paint += (s, e) => DrawSeparators(e.Graphics, testCard, throttleText.Bottom, durationText.Bottom);
+            tableHeader = new Surface { Parent = this, BackColor = Color.FromArgb(51, 53, 57) };
+            tableHeader.Paint += (s, e) => DrawRow(e.Graphics, tableHeader, null);
+            fmtMotorRows = new FlowLayoutPanel { Parent = this, AutoScroll = true, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, BackColor = PageColor, Margin = Padding.Empty, Padding = Padding.Empty };
+            fmtMotorRows.ClientSizeChanged += (s, e) => ResizeMotorRows();
+            spinCard = Card();
+            spinTitle = Caption(spinCard, "低速旋轉設定", Ink, true);
+            armText = Caption(spinCard, "解鎖旋轉值", Ink);
+            minText = Caption(spinCard, "飛行最低旋轉值", Ink);
+            armValue = SpinEntry(spinCard, armText.Text);
+            minValue = SpinEntry(spinCard, minText.Text);
+            but_mot_spin_arm = ActionButton(spinCard, "寫入", async (s,e) => await WriteSpinAsync(true));
+            but_mot_spin_min = ActionButton(spinCard, "寫入", async (s,e) => await WriteSpinAsync(false));
+            spinCard.Paint += (s, e) => DrawSeparators(e.Graphics, spinCard, armText.Bottom);
+            diagramCard = Card();
+            frameTitle = Caption(diagramCard, "", Ink, true);
+            fmtMotorHint = Caption(diagramCard, "", Muted);
+            fmtMotorDiagram = new FmtMotorDiagram { Parent = diagramCard, BackColor = CardColor };
+            fmtMotorDiagram.MotorClicked += SelectMotor;
+            guideCard = Card();
+            guideTitle = Caption(guideCard, "馬達接線指南", Ink, true);
+            guideText = Caption(guideCard, "查看 ArduPilot 接線順序與旋向。", Muted);
+            guide = ActionButton(guideCard, "閱讀指南", (s,e) => linkLabel1_LinkClicked(s, null));
+            footer = new Surface { Parent = this, BackColor = PageColor };
+            fmtStopAllButton = ActionButton(footer, "停止全部馬達", but_StopAll, Red);
+            fmtMotorRepeat = ActionButton(footer, "再測一次", async (s,e) => await RepeatTestAsync());
+            fmtMotorCancel = ActionButton(footer, "取消", (s,e) => CancelIdentification());
+            fmtMotorApply = ActionButton(footer, "套用交換", async (s,e) => await ApplyOutputsAsync(), Accent);
+            feedback = Caption(footer, "", Muted);
+            fmtMotorApply.Visible = fmtMotorCancel.Visible = fmtMotorRepeat.Visible = false;
+            Resize += (s, e) => ArrangeMotorPage();
+            ResumeLayout(false);
+            ArrangeMotorPage();
         }
 
-        #endregion
+        private Surface Card() => new Surface { Parent = this, BackColor = CardColor, Border = true };
 
-        private System.Windows.Forms.NumericUpDown NUM_thr_percent;
-        private System.Windows.Forms.Label label1;
-        private System.Windows.Forms.Label label2;
-        private System.Windows.Forms.LinkLabel linkLabel1;
-        private System.Windows.Forms.NumericUpDown NUM_duration;
-        private System.Windows.Forms.Label label3;
-        private System.Windows.Forms.GroupBox groupBox1;
-        private Controls.MyButton but_mot_spin_arm;
-        private System.Windows.Forms.Label label5;
-        private Controls.MyButton but_mot_spin_min;
-        private System.Windows.Forms.Label label4;
-        private System.Windows.Forms.Label FrameType;
-        private System.Windows.Forms.Label FrameClass;
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                Deactivate();
+                fmtMotorAvailability.Dispose();
+                tips.Dispose();
+            }
+            base.Dispose(disposing);
+            if (disposing)
+            {
+                pageFont?.Dispose();
+                boldFont?.Dispose();
+                headingFont?.Dispose();
+            }
+        }
     }
 }

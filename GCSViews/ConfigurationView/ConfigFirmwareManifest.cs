@@ -1,18 +1,15 @@
 ﻿using log4net;
 using MissionPlanner.ArduPilot;
-using MissionPlanner.Comms;
+using MissionPlanner.FMT;
 using MissionPlanner.Controls;
 using MissionPlanner.test;
 using MissionPlanner.Utilities;
 using System;
 using System.Collections.Generic;
-using System.Data;
 using System.IO;
 using System.Linq;
-using System.Net;
 using System.Net.Http;
 using System.Reflection;
-using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -22,8 +19,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
     {
         private static readonly ILog log = LogManager.GetLogger(MethodBase.GetCurrentMethod().DeclaringType);
         APFirmware.RELEASE_TYPES REL_Type = APFirmware.RELEASE_TYPES.OFFICIAL;
-        private string detectedport { get; set; } = "";
-        private long? detectedboardid;
+        private bool uploading;
+        private int activation;
 
         public ConfigFirmwareManifest()
         {
@@ -42,319 +39,278 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             pictureBoxPlane.Tag = APFirmware.MAV_TYPE.FIXED_WING;
         }
 
-        public void Activate()
+        public async void Activate()
         {
             MainV2.instance.DeviceChanged -= Instance_DeviceChanged;
             MainV2.instance.DeviceChanged += Instance_DeviceChanged;
+            int request = ++activation;
+            var release = REL_Type;
+            var images = Controls.OfType<ImageLabel>().Where(image => image.Tag is APFirmware.MAV_TYPE).ToList();
+            foreach (var image in images)
+                image.Enabled = false;
+            lbl_alloptions.Enabled = lbl_devfw.Enabled = false;
+            ShowPorts();
 
-            // Until we connect to the internet, disable all controls that require it
-            // Disable all ImageLabels
-            foreach (Control c in this.Controls)
+            try
             {
-                if (c is ImageLabel)
+                var options = await Task.Run(() =>
                 {
-                    c.Enabled = false;
+                    APFirmware.GetList("https://firmware.oborne.me/manifest.json.gz");
+                    if (APFirmware.Manifest?.Firmware == null)
+                        throw new InvalidDataException("Firmware manifest unavailable");
+                    return APFirmware.GetReleaseNewest(release);
+                });
+                if (request != activation || IsDisposed || Disposing)
+                    return;
+
+                foreach (var image in images)
+                {
+                    var first = options.FirstOrDefault(item => item.MavType == image.Tag.ToString());
+                    if (first == null)
+                        continue;
+                    var version = string.IsNullOrEmpty(first.MavFirmwareVersionStr)
+                        ? first.MavFirmwareVersion.ToString() : first.MavFirmwareVersionStr;
+                    image.Text = $"{first.VehicleType} {version} {first.MavFirmwareVersionType}";
+                    image.Enabled = true;
                 }
+                lbl_alloptions.Enabled = lbl_devfw.Enabled = true;
             }
-            // Disable "All Options" and "Beta Firmwares"
-            lbl_alloptions.Enabled = false;
-            lbl_devfw.Enabled = false;
-
-            flashdone = false;
-
-            Task.Run(() =>
+            catch (Exception ex)
             {
-                APFirmware.GetList("https://firmware.oborne.me/manifest.json.gz");
-
-                var options = APFirmware.GetRelease(REL_Type);
-
-                // get max version for each mavtype
-                options = options.GroupBy(b => b.MavType).Select(a =>
-                    a.Where(b => a.Key == b.MavType && b.MavFirmwareVersion == a.Max(c => c.MavFirmwareVersion))
-                        .FirstOrDefault()).ToList();
-
-                UpdateIconName(pictureAntennaTracker,
-                    options.First(a => a.MavType == APFirmware.MAV_TYPE.ANTENNA_TRACKER.ToString()));
-                UpdateIconName(pictureBoxHeli,
-                    options.First(a => a.MavType == APFirmware.MAV_TYPE.HELICOPTER.ToString()));
-                UpdateIconName(pictureBoxSub,
-                    options.First(a => a.MavType == APFirmware.MAV_TYPE.SUBMARINE.ToString()));
-                UpdateIconName(pictureBoxRover,
-                    options.First(a => a.MavType == APFirmware.MAV_TYPE.GROUND_ROVER.ToString()));
-                UpdateIconName(pictureBoxOctaQuad,
-                    options.First(a => a.MavType == APFirmware.MAV_TYPE.Copter.ToString()));
-                UpdateIconName(pictureBoxOcta, options.First(a => a.MavType == APFirmware.MAV_TYPE.Copter.ToString()));
-                UpdateIconName(pictureBoxY6, options.First(a => a.MavType == APFirmware.MAV_TYPE.Copter.ToString()));
-                UpdateIconName(pictureBoxTri, options.First(a => a.MavType == APFirmware.MAV_TYPE.Copter.ToString()));
-                UpdateIconName(pictureBoxHexa, options.First(a => a.MavType == APFirmware.MAV_TYPE.Copter.ToString()));
-                UpdateIconName(pictureBoxQuad, options.First(a => a.MavType == APFirmware.MAV_TYPE.Copter.ToString()));
-                UpdateIconName(pictureBoxPlane,
-                    options.First(a => a.MavType == APFirmware.MAV_TYPE.FIXED_WING.ToString()));
-            });
-        }
-
-        private void UpdateIconName(ImageLabel imageLabel, APFirmware.FirmwareInfo first)
-        {
-            if (first == null)
-                return;
-
-            if (this.Disposing)
-                return;
-            if (this.IsDisposed)
-                return;
-
-            this.BeginInvoke((MethodInvoker)delegate
-           {
-               if (String.IsNullOrEmpty(first.MavFirmwareVersionStr))
-                   imageLabel.Text = first.VehicleType?.ToString() + " " + first.MavFirmwareVersion.ToString() + " " +
-                                     first.MavFirmwareVersionType.ToString();
-               else
-                   imageLabel.Text = first.VehicleType?.ToString() + " " + first.MavFirmwareVersionStr + " " +
-                                     first.MavFirmwareVersionType.ToString();
-
-               // Re-enable this ImageLabel
-               imageLabel.Enabled = true;
-               // Re-enable the "All Options" and "Beta Firmwares" controls
-               // (only needs to be done once, but easier to do here)
-               lbl_alloptions.Enabled = true;
-               lbl_devfw.Enabled = true;
-           });
+                log.Error("Loading firmware list", ex);
+                if (request == activation && !IsDisposed && !Disposing)
+                    lbl_status.Text = "韌體清單載入失敗，請確認網路後重新開啟韌體安裝頁。";
+            }
         }
 
         public void Deactivate()
         {
             MainV2.instance.DeviceChanged -= Instance_DeviceChanged;
-
-            // reset to official on any reload
+            activation++;
             REL_Type = APFirmware.RELEASE_TYPES.OFFICIAL;
-
-            flashdone = false;
         }
 
         private void Instance_DeviceChanged(MainV2.WM_DEVICECHANGE_enum cause)
         {
-            if (cause != MainV2.WM_DEVICECHANGE_enum.DBT_DEVICEARRIVAL)
-                return;
+            if (!uploading && (cause == MainV2.WM_DEVICECHANGE_enum.DBT_DEVICEARRIVAL ||
+                               cause == MainV2.WM_DEVICECHANGE_enum.DBT_DEVICEREMOVECOMPLETE))
+                this.BeginInvokeIfRequired(() => ShowPorts());
+        }
 
-            if (flashdone == true)
-                return;
-
-            Task.Run(() =>
+        private static List<ArduPilot.DeviceInfo> ReadPorts()
+        {
+            var ports = Win32DeviceMgmt.GetAllCOMPorts();
+            ports.AddRange(Linux.GetAllCOMPorts());
+            if (ExtraDeviceInfo != null)
             {
-                Parallel.ForEach(SerialPort.GetPortNames(), port =>
-                {
-                    px4uploader.Uploader up;
+                try { ports.AddRange(ExtraDeviceInfo()); }
+                catch (Exception ex) { log.Warn("Unable to read additional firmware ports", ex); }
+            }
+            return FmtFirmwarePort.Candidates(ports);
+        }
 
-                    try
-                    {
-                        // time to appear
-                        Thread.Sleep(20);
-                        up = new px4uploader.Uploader(port, 115200);
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine(ex.Message);
-                        return;
-                    }
+        private static string SelectedPort => MainV2._connectionControl?.CMB_serialport?.Text ?? MainV2.comPortName;
 
-                    try
-                    {
-                        up.identify();
-                        var msg = String.Format("Found board type {0} brdrev {1} blrev {2} fwmax {3} chip {5:X} chipdes {6} on {4}", up.board_type,
-                        up.board_rev, up.bl_rev, up.fw_maxsize, port, up.chip, up.chip_desc);
-                        log.Info(msg);
+        private static string Description(ArduPilot.DeviceInfo port)
+        {
+            return $"{port.name}  {port.board ?? port.description}  {port.hardwareid}".Trim();
+        }
 
-                        up.close();
+        private void ShowPorts()
+        {
+            if (IsDisposed || Disposing || uploading)
+                return;
+            var ports = ReadPorts();
+            var selected = FmtFirmwarePort.Preferred(ports, SelectedPort);
+            lbl_status.Text = selected.HasValue ? Description(selected.Value) :
+                ports.Count == 0 ? "未偵測到飛控序列埠，請用 USB 連接飛控。" :
+                "請選擇飛控的 COM 埠：" + string.Join("、", ports.Select(p => p.name));
+        }
 
-                        this.InvokeIfRequired(() => lbl_status.Text = msg);
-                        detectedport = port;
-                        detectedboardid = up.board_type;
-                    }
-                    catch (Exception)
-                    {
-                        Console.WriteLine("Not There..");
-                        up.close();
-                    }
-                });
-            });
+        private ArduPilot.DeviceInfo? SelectDevice()
+        {
+            var ports = ReadPorts();
+            var selected = FmtFirmwarePort.Preferred(ports, SelectedPort);
+            if (selected.HasValue)
+                return selected;
+            if (ports.Count == 0)
+            {
+                CustomMessageBox.Show("未偵測到可用的飛控序列埠。請用 USB 連接飛控，確認 Windows 顯示 MAVLink 或 Bootloader 的 COM 埠後重試。", Strings.ERROR);
+                return null;
+            }
+
+            using (var form = new OptionForm())
+            {
+                form.Text = "選擇要安裝韌體的飛控";
+                form.FormBorderStyle = FormBorderStyle.FixedDialog;
+                form.StartPosition = FormStartPosition.CenterParent;
+                form.Combobox.DropDownStyle = ComboBoxStyle.DropDownList;
+                form.Combobox.Width = 510;
+                form.Combobox.Items.AddRange(ports.Select(Description).ToArray());
+                form.Button1.Text = "選擇";
+                form.Button1.DialogResult = DialogResult.OK;
+                form.Button1.Enabled = false;
+                form.Combobox.SelectedIndexChanged += (s, e) => form.Button1.Enabled = form.Combobox.SelectedIndex >= 0;
+                if (ports.Count == 1)
+                    form.Combobox.SelectedIndex = 0;
+                form.Button2.Text = "取消";
+                if (form.ShowDialog(this) != DialogResult.OK || form.Combobox.SelectedIndex < 0)
+                    return null;
+                return ports[form.Combobox.SelectedIndex];
+            }
         }
 
         private void PictureBox_Click(object sender, EventArgs e)
         {
-            var mavtype = ((APFirmware.MAV_TYPE)(sender as ImageLabel).Tag);
-            var dr = CustomMessageBox.Show(Strings.AreYouSureYouWantToUpload + (sender as ImageLabel)?.Text + Strings.QuestionMark,
-                Strings.Continue, MessageBoxButtons.YesNo);
-            if (dr == (int)DialogResult.Yes)
-            {
-                LookForPort(mavtype);
-            }
+            var image = (ImageLabel)sender;
+            LookForPort((APFirmware.MAV_TYPE)image.Tag, false, image.Text);
         }
 
-        private void LookForPort(APFirmware.MAV_TYPE mavtype, bool alloptions = false)
+        private void LookForPort(APFirmware.MAV_TYPE mavtype, bool alloptions, string caption)
         {
-            var ports = Win32DeviceMgmt.GetAllCOMPorts();
-            ports.AddRange(Linux.GetAllCOMPorts());
-
-            if (ExtraDeviceInfo != null)
+            if (uploading)
+                return;
+            uploading = true;
+            try
             {
+                var target = alloptions ? null : SelectDevice();
+                if (!alloptions && !target.HasValue)
+                    return;
+                var device = target.GetValueOrDefault();
+                var manifest = APFirmware.Manifest;
+                if (manifest?.Firmware == null)
+                {
+                    CustomMessageBox.Show("韌體清單尚未載入，請稍後重試。", Strings.ERROR);
+                    return;
+                }
+                if (!alloptions && CustomMessageBox.Show(Strings.AreYouSureYouWantToUpload + caption +
+                    Strings.QuestionMark + "\r\n" + Description(device), Strings.Continue, MessageBoxButtons.YesNo)
+                    != (int)DialogResult.Yes)
+                    return;
+
+                var ids = alloptions ? null : manifest.GetBoardID(device);
+                if (!alloptions && (ids == null || ids.Length > 1))
+                {
+                    // Probe only the confirmed port. An ID must not survive an unplug or a new upload.
+                    var port = FmtFirmwarePort.CurrentName(device);
+                    if (port != null)
+                    {
+                        try
+                        {
+                            var board = FmtFirmwarePort.IdentifyBootloader(port);
+                            if (board.HasValue)
+                                ids = new[] { board.Value };
+                        }
+                        catch (Exception ex) { log.Debug("No bootloader response on " + port, ex); }
+                    }
+                }
+
+                var choices = FirmwareChoices(manifest, mavtype, REL_Type, ids, alloptions);
+                if (choices.Count == 0)
+                {
+                    CustomMessageBox.Show(Strings.No_firmware_available_for_this_board + "\r\n" +
+                        Description(device) + "\r\n可使用「所有選項」手動選擇。", Strings.ERROR);
+                    return;
+                }
+
+                bool manual = alloptions || ids == null;
+                if (manual && !alloptions)
+                    CustomMessageBox.Show("無法自動辨識板型，請在下一步手動選擇飛控平台。\r\n" + Description(device), "韌體安裝");
+
+                var url = choices[0].Url.AbsoluteUri;
+                if (manual || choices.Count > 1)
+                {
+                    var selection = new FirmwareSelection(choices, manual ? (ArduPilot.DeviceInfo?)null : device);
+                    selection.ShowXamarinControl(550, 400);
+                    url = selection.FinalResult;
+                    if (url == null)
+                        return;
+                }
+                if (alloptions)
+                {
+                    target = SelectDevice();
+                    if (!target.HasValue)
+                        return;
+                    device = target.Value;
+                }
+
+                lbl_status.Text = Description(device);
+                DownloadAndUpload(device, mavtype, url);
+            }
+            catch (Exception ex)
+            {
+                log.Error("Firmware installation failed", ex);
+                CustomMessageBox.Show(ex.Message, Strings.ERROR);
+            }
+            finally { uploading = false; }
+        }
+
+        internal static List<APFirmware.FirmwareInfo> FirmwareChoices(APFirmware.ManifestRoot manifest,
+            APFirmware.MAV_TYPE mavtype, APFirmware.RELEASE_TYPES release, long[] ids, bool alloptions)
+        {
+            var items = manifest.Firmware.Where(item => item?.Url != null && item.Url.IsAbsoluteUri &&
+                (item.Url.AbsolutePath.EndsWith(".apj", StringComparison.OrdinalIgnoreCase) ||
+                 item.Url.AbsolutePath.EndsWith(".px4", StringComparison.OrdinalIgnoreCase)));
+            if (!alloptions)
+            {
+                string vehicle = mavtype.ToString();
+                string channel = release.ToString();
+                items = items.Where(item => item.MavType == vehicle && item.MavFirmwareVersionType == channel &&
+                    item.BoardId > 0 && (ids == null || ids.Contains(item.BoardId)));
+            }
+            return items.ToList();
+        }
+
+        private void DownloadAndUpload(ArduPilot.DeviceInfo device, APFirmware.MAV_TYPE mavtype, string url)
+        {
+            var tempfile = Path.GetTempFileName();
+            try
+            {
+                var start = DateTime.Now;
                 try
                 {
-                    ports.AddRange(ExtraDeviceInfo.Invoke());
-                }
-                catch
-                {
-
-                }
-            }
-
-            if (alloptions)
-                ports.Add(default(ArduPilot.DeviceInfo));
-
-            foreach (var deviceInfo in ports)
-            {
-                long? devid = detectedboardid;
-                long[] devids = null;
-
-                // make best guess at board_id based on usb info
-                if (!devid.HasValue)
-                    devids = APFirmware.GetBoardID(deviceInfo);
-
-                if (devid.HasValue && devid.Value != 0 || alloptions == true || devids != null)
-                {
-                    log.InfoFormat("{0}: {1} - {2}", deviceInfo.name, deviceInfo.description, deviceInfo.board);
-
-                    if (devids == null && devid.HasValue)
-                        devids = new long[] {devid.Value};
-                    else if (devids == null)
-                        devids = new long[]{};
-
-                    var baseurl = "";
-
-                    // get the options for this device
-                    var fwitems = APFirmware.Manifest.Firmware.Where(a =>
-                        devids.Any(devidlocal => devidlocal == a.BoardId) && a.MavType == mavtype.ToString() &&
-                        a.MavFirmwareVersionType == REL_Type.ToString()).ToList();
-
-                    if (alloptions)
-                        fwitems = APFirmware.Manifest.Firmware.ToList();
-
-                    if (fwitems?.Count == 1)
+                    fw_Progress1(0, Strings.DownloadingFromInternet);
+                    using (var client = new HttpClient { Timeout = TimeSpan.FromSeconds(30) })
                     {
-                        baseurl = fwitems[0].Url.ToString();
-                    }
-                    else if (fwitems?.Count > 0)
-                    {
-                        FirmwareSelection fws = new FirmwareSelection(fwitems, deviceInfo);
-                        fws.ShowXamarinControl(550, 400);
-                        baseurl = fws.FinalResult;
-                        if (fws.FinalResult == null)
-                        {
-                            // user canceled
-                            return;
-                        }
-                    }
-                    else
-                    {
-                        CustomMessageBox.Show(Strings.No_firmware_available_for_this_board, Strings.ERROR);
-                    }
-
-                    var tempfile = Path.GetTempFileName();
-                    try
-                    {
-                        // update to use mirror url
-                        log.Info("Using " + baseurl);
-
-                        var starttime = DateTime.Now;
-
-                        // Create a request using a URL that can receive a post. 
-                        var client = new HttpClient();
                         client.DefaultRequestHeaders.Add("User-Agent", Settings.Instance.UserAgent);
-                        client.Timeout = TimeSpan.FromSeconds(30);
-                        using (var response = client.GetAsync(baseurl))
+                        using (var response = client.GetAsync(url).GetAwaiter().GetResult())
                         {
-                            // Display the status.
-                            log.Info(baseurl + " " + response.Result.ReasonPhrase);
-                            // Get the stream containing content returned by the server.
-                            using (var dataStream = response.Result.Content.ReadAsStreamAsync().Result)
+                            response.EnsureSuccessStatusCode();
+                            using (var file = File.Create(tempfile))
                             {
-                                long bytes = int.Parse(response.Result.Content.Headers.First(h => h.Key.Equals("Content-Length")).Value.First());
-                                long contlen = bytes;
-
-                                byte[] buf1 = new byte[1024];
-
-                                using (FileStream fs = new FileStream(tempfile, FileMode.Create))
-                                {
-                                    fw_Progress1(0, Strings.DownloadingFromInternet);
-
-                                    long length = int.Parse(response.Result.Content.Headers.First(h => h.Key.Equals("Content-Length")).Value.First());
-                                    long progress = 0;
-
-                                    while (dataStream.CanRead)
-                                    {
-                                        try
-                                        {
-                                            fw_Progress1(length == 0 ? 50 : (int)((progress * 100) / length), Strings.DownloadingFromInternet);
-                                        }
-                                        catch
-                                        {
-                                        }
-                                        int len = dataStream.Read(buf1, 0, 1024);
-                                        if (len == 0)
-                                            break;
-                                        progress += len;
-                                        bytes -= len;
-                                        fs.Write(buf1, 0, len);
-                                    }
-
-                                    fs.Close();
-                                }
-                                dataStream.Close();
+                                response.Content.CopyToAsync(file).GetAwaiter().GetResult();
+                                var length = response.Content.Headers.ContentLength;
+                                if (file.Length == 0 || (length.HasValue && file.Length != length.Value))
+                                    throw new InvalidDataException("Incomplete firmware download");
                             }
                         }
-
-                        var timetook = (DateTime.Now - starttime).TotalMilliseconds;
-
-                        Tracking.AddTiming("Firmware Download", deviceInfo.board, timetook, deviceInfo.description);
-
-                        fw_Progress1(100, Strings.DownloadedFromInternet);
-                        log.Info("Downloaded");
                     }
-                    catch
-                    {
-                        CustomMessageBox.Show(Strings.FailedDownload, Strings.ERROR);
-                        return;
-                    }
-
-                    MissionPlanner.Utilities.Tracking.AddFW(mavtype.ToString(), deviceInfo.board);
-
-                    var fw = new Firmware();
-                    fw.Progress += fw_Progress1;
-
-                    var uploadstarttime = DateTime.Now;
-
-                    flashdone = true;
-
-                    fw.UploadFlash(deviceInfo.name, tempfile, BoardDetect.boards.pass);
-                    
-                    var uploadtime = (DateTime.Now - uploadstarttime).TotalMilliseconds;
-
-                    Tracking.AddTiming("Firmware Upload", deviceInfo.board, uploadtime, deviceInfo.description);
-
-                    return;
-
                 }
-                /*
-                // allow scanning multiple ports
-                else
+                catch (Exception ex)
                 {
-                    CustomMessageBox.Show("Failed to discover board id. Please reconnect via usb and try again.", Strings.ERROR);
+                    log.Error("Firmware download failed", ex);
+                    CustomMessageBox.Show(Strings.FailedDownload, Strings.ERROR);
                     return;
                 }
-                */
-            }
 
-            CustomMessageBox.Show("Failed to detect port to upload to (Unknown VID/PID or Board String)\r\nPlease try Disconnect/Reconnect and upload while on this screen", Strings.ERROR);
-            return;
+                Tracking.AddTiming("Firmware Download", device.board, (DateTime.Now - start).TotalMilliseconds, device.description);
+                fw_Progress1(100, Strings.DownloadedFromInternet);
+                Tracking.AddFW(mavtype.ToString(), device.board);
+                var fw = new Firmware();
+                fw.Progress += fw_Progress1;
+                start = DateTime.Now;
+                bool result = Comms.SerialPort.IsWindowsComPort(device.name)
+                    ? fw.UploadPX4(tempfile, device)
+                    : fw.UploadFlash(device.name, tempfile, BoardDetect.boards.pass);
+                if (!result)
+                    CustomMessageBox.Show("韌體上傳未完成，請確認飛控型號與 USB 連線。\r\n" + Description(device), Strings.ERROR);
+                Tracking.AddTiming("Firmware Upload", device.board, (DateTime.Now - start).TotalMilliseconds, device.description);
+            }
+            finally
+            {
+                try { File.Delete(tempfile); }
+                catch (Exception ex) { log.Warn("Could not remove temporary firmware file", ex); }
+            }
         }
 
         public static Func<List<ArduPilot.DeviceInfo>> ExtraDeviceInfo;
@@ -408,7 +364,6 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         }
 
         private string custom_fw_dir = Settings.Instance["FirmwareFileDirectory"] ?? "";
-        private bool flashdone = false;
 
         private void Lbl_Custom_firmware_label_Click(object sender, EventArgs e)
         {
@@ -563,7 +518,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void lbl_alloptions_Click(object sender, EventArgs e)
         {
-            LookForPort(APFirmware.MAV_TYPE.Copter, true);
+            LookForPort(APFirmware.MAV_TYPE.Copter, true, lbl_alloptions.Text);
         }
     }
 }

@@ -23,7 +23,11 @@ namespace MissionPlanner.test
 
             if (DevInfo.HasValue)
             {
-                platform.SelectedItem = DevInfo.Value.board?.Replace("-BL", "");
+                var name = DevInfo.Value.board?.Trim();
+                if (name?.EndsWith("-BL", StringComparison.OrdinalIgnoreCase) == true)
+                    name = name.Substring(0, name.Length - 3);
+                platform.SelectedItem = fwitems.Select(f => f.Platform).FirstOrDefault(value =>
+                    string.Equals(value, name, StringComparison.OrdinalIgnoreCase));
 
                 mavtype.IsVisible = false;
                 lbltype.IsVisible = false;
@@ -55,7 +59,6 @@ namespace MissionPlanner.test
                     lblversion.IsVisible = false;
                 }
             }
-            this.HeightRequest = Button.Y + Button.Height + 20;
         }
 
         public DeviceInfo? DevInfo { get; set; } = null;
@@ -200,12 +203,13 @@ namespace MissionPlanner.test
 
         private void Button_OnClicked(object sender, EventArgs e)
         {
-            if (Result.SelectedItem == null)
+            var selected = Result.SelectedItem as string;
+            if (selected == null || !FWList.Any(f => f.Url?.AbsoluteUri == selected))
             {
                 return;
             }
 
-            FinalResult = Result.SelectedItem.ToString();
+            FinalResult = selected;
 
             CloseAction?.Invoke();
         }

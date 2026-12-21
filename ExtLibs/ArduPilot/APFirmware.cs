@@ -78,6 +78,95 @@ namespace MissionPlanner.ArduPilot
             [JsonProperty("firmware")] public FirmwareInfo[] Firmware { get; set; }
 
             [JsonProperty("format-version")] public Version FormatVersion { get; set; }
+
+            private static readonly Regex HardwareId = new Regex(
+                @"(?:^|[\\#])VID_([0-9A-F]{4})&PID_([0-9A-F]{4})(?=$|[&\\#])",
+                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+            private IEnumerable<FirmwareInfo> Entries =>
+                (Firmware ?? Array.Empty<FirmwareInfo>()).Where(item => item != null);
+
+            // Match a snapshot without starting a download or changing the shared manifest.
+            public long[] GetBoardID(DeviceInfo device, bool boardidcheck = true)
+            {
+                var entries = boardidcheck ? Entries.Where(item => item.BoardId != 0) : Entries;
+                var ids = MatchDevice(entries, device).Select(item => item.BoardId).Distinct().ToArray();
+                return ids.Length == 0 ? null : ids;
+            }
+
+            public List<FirmwareInfo> GetOptions(DeviceInfo device, RELEASE_TYPES? reltype = null, MAV_TYPE? mav_type = null)
+            {
+                var options = Entries;
+                if (reltype.HasValue)
+                    options = options.Where(item => item.MavFirmwareVersionType == reltype.Value.ToString());
+                if (mav_type.HasValue)
+                    options = options.Where(item => item.MavType == mav_type.Value.ToString());
+
+                // SITL requests the entire filtered list with an empty DeviceInfo.
+                var matches = MatchDevice(options, device);
+                return matches.Count > 0 ? matches : options.ToList();
+            }
+
+            private static List<FirmwareInfo> MatchDevice(IEnumerable<FirmwareInfo> entries, DeviceInfo device)
+            {
+                var board = device.board?.Trim();
+                if (!string.IsNullOrEmpty(board))
+                {
+                    var names = MatchBoardName(entries, board);
+                    if (names.Count > 0)
+                        return names;
+                }
+
+                var match = HardwareId.Match(device.hardwareid?.Trim() ?? string.Empty);
+                if (!match.Success)
+                    return new List<FirmwareInfo>();
+
+                var usbId = $"0x{match.Groups[1].Value}/0x{match.Groups[2].Value}";
+                var usbMatches = entries.Where(item => item.Usbid?.Any(id =>
+                    string.Equals(id?.Trim(), usbId, StringComparison.OrdinalIgnoreCase)) == true).ToList();
+                if (usbMatches.Count > 0)
+                    return usbMatches;
+
+                // Some manifests list only the ArduPilot USB ID for ARKV6X.
+                // The PX4 bootloader uses 3185:0039 (Tools/px4_uploader.py).
+                if (string.Equals(usbId, "0x3185/0x0039", StringComparison.OrdinalIgnoreCase))
+                    return entries.Where(item => item.BoardId == 57).ToList();
+                return usbMatches;
+            }
+
+            private static List<FirmwareInfo> MatchBoardName(IEnumerable<FirmwareInfo> entries, string board)
+            {
+                const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+                var matches = entries.Where(item => string.Equals(item.Platform?.Trim(), board, comparison) ||
+                    item.BootloaderStr?.Any(name => string.Equals(name?.Trim(), board, comparison)) == true).ToList();
+                if (matches.Count > 0)
+                    return matches;
+
+                // ARKV6X board ID in ArduPilot Tools/AP_Bootloader/board_types.txt.
+                if (string.Equals(board, "ARK BL FMU v6X.x", comparison) ||
+                    string.Equals(board, "ARK FMU v6X.x", comparison))
+                    return entries.Where(item => item.BoardId == 57).ToList();
+
+                if (board.EndsWith("-BL", comparison))
+                {
+                    board = board.Substring(0, board.Length - 3).TrimEnd();
+                    if (board.Length == 0)
+                        return matches;
+                    matches = entries.Where(item => string.Equals(item.Platform?.Trim(), board, comparison)).ToList();
+                    if (matches.Count > 0)
+                        return matches;
+                }
+
+                // Older descriptors omit the processor suffix. Never mix an exact
+                // secondary match with the primary board's firmware.
+                var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    board + "Primary", board + "Secondary"
+                };
+                if (board.EndsWith("Secondary", comparison))
+                    aliases.Add(board.Substring(0, board.Length - "Secondary".Length) + "Primary");
+                return entries.Where(item => aliases.Contains(item.Platform?.Trim())).ToList();
+            }
         }
 
         // from generate_manifest.py - with map
@@ -186,89 +275,15 @@ namespace MissionPlanner.ArduPilot
         public static long[] GetBoardID(DeviceInfo device, bool boardidcheck = true)
         {
             GetList();
-
-            log.Info("device: "+device.ToJSON());
-
-            // match the board description
-            var ans = Manifest.Firmware.Where(a => (
-                a.Platform?.ToLower() == device.board?.ToLower() ||
-                a.Platform?.ToLower().Replace("primary", "secondary") == device.board?.ToLower() ||
-                a.Platform?.ToLower() == device.board?.Replace("-BL", "secondary").ToLower() ||
-                a.Platform?.ToLower() == device.board?.Replace("-BL", "primary").ToLower() ||
-                a.Platform?.ToLower() == device.board?.ToLower() + "primary" ||
-                a.Platform?.ToLower() == device.board?.ToLower() + "secondary" ||
-                a.BootloaderStr.Any(b => b?.ToLower() == device.board?.ToLower())));
-
-            if (boardidcheck)
-                ans = ans.Where(a => a.BoardId != 0);
-
-            if (ans.Any())
-            {
-                return ans.Select(a => a.BoardId).Distinct().ToArray();
-            }
-
-            if (device.hardwareid == null)
-                return null;
-
-            // match the vid/pid
-            Regex vidpid = new Regex("VID_([0-9a-f]+)&PID_([0-9a-f]+)&", RegexOptions.IgnoreCase);
-
-            if (vidpid.IsMatch(device.hardwareid))
-            {
-                var match = vidpid.Match(device.hardwareid);
-                var lookfor = String.Format("0x{0}/0x{1}", match.Groups[1].Value, match.Groups[2].Value);
-
-                var vidandusbdesc = Manifest.Firmware.Where(a => a.Usbid.Any(b => b.ToLower().Contains(lookfor.ToLower())) && a.BoardId != 0);
-
-                if (vidandusbdesc.Any())
-                {
-                    return vidandusbdesc.Select(a => a.BoardId).Distinct().ToArray();
-                }
-            }
-
-            return null;
+            log.Info("device: " + device.ToJSON());
+            return Manifest?.GetBoardID(device, boardidcheck);
         }
 
         public static List<FirmwareInfo> GetOptions(DeviceInfo device, RELEASE_TYPES? reltype = null, MAV_TYPE? mav_type = null)
         {
             GetList();
-
-            log.Info("device: "+device.ToJSON());
-
-            // match the board description
-            var ans = Manifest.Firmware.Where(a => (
-                a.Platform?.ToLower() == device.board?.ToLower() ||
-                a.BootloaderStr.Any(b => b?.ToLower() == device.board?.ToLower())) && a.BoardId != 0);
-
-            // ignore platform
-            ans = Manifest.Firmware;
-
-            if (reltype.HasValue)
-                ans = ans.Where(a => a.MavFirmwareVersionType == reltype.Value.ToString());
-
-            if (mav_type.HasValue)
-                ans = ans.Where(a => a.MavType == mav_type.Value.ToString());
-
-            // "0x26AC/0x0011"
-            //USB\VID_2DAE&PID_1011&REV_0200
-
-            // match the vid/pid
-            Regex vidpid = new Regex("VID_([0-9a-f]+)&PID_([0-9a-f]+)&", RegexOptions.IgnoreCase);
-
-            if (vidpid.IsMatch(device.hardwareid))
-            {
-                var match = vidpid.Match(device.hardwareid);
-                var lookfor = String.Format("0x{0}/0x{1}", match.Groups[1].Value, match.Groups[2].Value);
-
-                var vidandusbdesc = ans.Where(a => a.Usbid.Any(b => b.ToLower().Contains(lookfor.ToLower())));
-
-                if (vidandusbdesc.Count() == 0)
-                    return ans.ToList();
-
-                return vidandusbdesc.ToList();
-            }
-
-            return ans.ToList();
+            log.Info("device: " + device.ToJSON());
+            return Manifest?.GetOptions(device, reltype, mav_type) ?? new List<FirmwareInfo>();
         }
 
         public static List<FirmwareInfo> GetRelease(RELEASE_TYPES reltype)

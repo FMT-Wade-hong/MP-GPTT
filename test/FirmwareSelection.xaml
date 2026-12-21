@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              x:Class="MissionPlanner.test.FirmwareSelection">
     <ContentPage.Content>
+        <ScrollView>
         <StackLayout>
             <Label TextColor="White" BackgroundColor="Transparent">More than one choice exists. Please filter down to the desired selection.</Label>
             <Label x:Name="lbltype" TextColor="White" BackgroundColor="Transparent">Type</Label>
@@ -30,5 +31,6 @@
             <Picker x:Name="Result" Title="Firmwares" HorizontalOptions="FillAndExpand" Margin="10" SelectedIndexChanged="Result_OnSelectedIndexChanged"></Picker>
             <Button x:Name="Button" Clicked="Button_OnClicked" Text="Upload Firmware" HeightRequest="30"></Button>
         </StackLayout>
+        </ScrollView>
     </ContentPage.Content>
 </ContentPage>

@@ -1333,7 +1333,7 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
         }
 
         private void GeneratePacketCore(int messageType, object indata, int sysid, int compid, bool forcemavlink2,
-            bool forcesigning, ICommsSerial expectedStream)
+            bool forcesigning, ICommsSerial expectedStream, Action beforeWrite = null)
         {
             if (BaseStream == null || !BaseStream.IsOpen)
             {
@@ -1516,6 +1516,7 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
                 }
 
                 // A queued request must never follow a port change onto another connection.
+                beforeWrite?.Invoke();
                 var destination = expectedStream ?? BaseStream;
                 if (expectedStream != null && (!ReferenceEquals(destination, BaseStream) || !destination.IsOpen))
                     throw new IOException("Connection changed.");
@@ -2720,9 +2721,15 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
                 .AwaitSync();
         }
 
-        public async Task<bool> doCommandAsync(byte sysid, byte compid, MAV_CMD actionid, float p1, float p2, float p3,
+        public Task<bool> doCommandAsync(byte sysid, byte compid, MAV_CMD actionid, float p1, float p2, float p3,
             float p4,
             float p5, float p6, float p7, bool requireack = true, Action uicallback = null)
+            => doCommandAsync(sysid, compid, actionid, p1, p2, p3, p4, p5, p6, p7, requireack, uicallback, null);
+
+        // For a bound command, recheck the caller's target and cancellation under
+        // the write lock, on both the initial send and every retry.
+        public async Task<bool> doCommandAsync(byte sysid, byte compid, MAV_CMD actionid, float p1, float p2, float p3,
+            float p4, float p5, float p6, float p7, bool requireack, Action uicallback, ICommsSerial expectedStream)
         {
             if (BaseStream == null || BaseStream.IsOpen == false)
                 return false;
@@ -2750,7 +2757,9 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
             if (requireack)
                 giveComport = true;
 
-            generatePacket((byte) MAVLINK_MSG_ID.COMMAND_LONG, req, sysid, compid);
+            void SendCommand() => GeneratePacketCore((byte) MAVLINK_MSG_ID.COMMAND_LONG, req, sysid, compid,
+                false, false, expectedStream, expectedStream == null ? null : uicallback);
+            SendCommand();
 
             if (!requireack)
             {
@@ -2822,7 +2831,7 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
                     {
                         log.Info("doCommand Retry " + retrys);
                         req.confirmation++;
-                        generatePacket((byte) MAVLINK_MSG_ID.COMMAND_LONG, req, sysid, compid);
+                        SendCommand();
                         start = DateTime.Now;
                         retrys--;
                         continue;

@@ -3039,15 +3039,23 @@ namespace MissionPlanner
                             MainV2.comPort.MAV.apname != MAVLink.MAV_AUTOPILOT.INVALID &&
                             MainV2.comPort.MAV.aptype != MAVLink.MAV_TYPE.GIMBAL)
                         {
+                            var armedLink = comPort;
+                            var armedVehicle = armedLink.MAV;
+                            var armedStream = armedLink.BaseStream;
                             System.Threading.ThreadPool.QueueUserWorkItem(state =>
                             {
-                                Thread.CurrentThread.Name = "Arm State change";
                                 try
                                 {
-                                    while (comPort.giveComport == true)
+                                    bool current() => ReferenceEquals(armedLink, comPort) &&
+                                        ReferenceEquals(armedStream, armedLink.BaseStream) && armedStream?.IsOpen == true &&
+                                        ReferenceEquals(armedVehicle, armedLink.MAV);
+                                    if (!current() || ConfigMotorTest.TryRequestMotorTestHome(armedLink, armedVehicle)) return;
+                                    while (current() && armedLink.giveComport)
                                         Thread.Sleep(100);
-
-                                    MainV2.comPort.MAV.cs.HomeLocation = new PointLatLngAlt(MainV2.comPort.getWP(0));
+                                    if (!current()) return;
+                                    var home = armedLink.getWP(armedVehicle.sysid, armedVehicle.compid, 0);
+                                    if (!current()) return;
+                                    armedVehicle.cs.HomeLocation = new PointLatLngAlt(home);
                                     if (MyView.current != null && MyView.current.Name == "FlightPlanner")
                                     {
                                         // update home if we are on flight data tab
@@ -4891,7 +4899,10 @@ namespace MissionPlanner
 
         private void readonlyToolStripMenuItem_Click(object sender, EventArgs e)
         {
-            MainV2.comPort.ReadOnly = readonlyToolStripMenuItem.Checked;
+            var link = comPort;
+            if (link != null && ReferenceEquals(readonlyToolStripMenuItem.Tag, link))
+                link.ReadOnly = readonlyToolStripMenuItem.Checked;
+            readonlyToolStripMenuItem.Checked = link?.ReadOnly == true;
         }
 
         private void connectionOptionsToolStripMenuItem_Click(object sender, EventArgs e)
@@ -5029,6 +5040,13 @@ namespace MissionPlanner
             ResizeFmtToolbarContainer();
             MainMenu.Items.Remove(MenuSimulation);
             MainMenu.Items.Remove(MenuHelp);
+            // ReadOnly belongs to the selected connection. Other pages can also change it.
+            CTX_mainmenu.Opening += (sender, args) =>
+            {
+                var link = comPort;
+                readonlyToolStripMenuItem.Tag = link;
+                readonlyToolStripMenuItem.Checked = link?.ReadOnly == true;
+            };
             // FMT owns the product header. Removing the legacy ArduPilot logo also releases
             // the right-side width needed by rotor RPM, flight-time and satellite status.
             MainMenu.Items.Remove(MenuArduPilot);

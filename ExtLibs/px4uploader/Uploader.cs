@@ -858,7 +858,7 @@ namespace px4uploader
                     && ConfirmEvent("The board already has the same firmware version.\nUpload anyway?");
 
                 if (!proceed)
-                    throw new Exception("Same Firmware. Not uploading");
+                    throw new OperationCanceledException("Same Firmware. Not uploading");
 
                 allowSameUpload = true;
             }

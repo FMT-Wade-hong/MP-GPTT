@@ -3,6 +3,7 @@ using ManagedNativeWifi.Simple;
 using MissionPlanner.Arduino;
 using MissionPlanner.ArduPilot;
 using MissionPlanner.Comms;
+using MissionPlanner.FMT;
 using px4uploader;
 using SharpAdbClient;
 using solo;
@@ -590,6 +591,11 @@ namespace MissionPlanner.Utilities
         /// <param name="filename"></param>
         public bool UploadPX4(string filename, BoardDetect.boards board)
         {
+            return UploadPX4(filename, null);
+        }
+
+        internal bool UploadPX4(string filename, DeviceInfo? target)
+        {
             updateProgress(-1, "Reading Hex File");
             px4uploader.Firmware fw;
             try
@@ -602,7 +608,10 @@ namespace MissionPlanner.Utilities
                 return false;
             }
 
-            AttemptRebootToBootloader();
+            if (target.HasValue)
+                PrepareSelectedBoard(target.Value);
+            else
+                AttemptRebootToBootloader();
 
             DateTime DEADLINE = DateTime.Now.AddSeconds(30);
 
@@ -611,7 +620,22 @@ namespace MissionPlanner.Utilities
             while (DateTime.Now < DEADLINE)
             {
                 log.Info(DateTime.Now.Millisecond + " get Ports ");
-                string[] allports = SerialPort.GetPortNames();
+                string[] allports;
+                if (target.HasValue)
+                {
+                    var portName = FmtFirmwarePort.CurrentName(target.Value);
+                    if (portName == null)
+                    {
+                        Application.DoEvents();
+                        Thread.Sleep(100);
+                        continue;
+                    }
+                    allports = new[] { portName };
+                }
+                else
+                {
+                    allports = SerialPort.GetPortNames();
+                }
 
                 var foundboard = false;
                 var result = false;
@@ -712,13 +736,20 @@ namespace MissionPlanner.Utilities
                         result = false;
                         return false;
                     }
-                    catch
+                    catch (OperationCanceledException)
                     {
                         uploader.__reboot();
                         uploader.close();
                         CustomMessageBox.Show(Strings.NoNeedToUpload);
                         result = true;
                         return true;
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error(ex);
+                        uploader.close();
+                        updateProgress(0, "ERROR: " + ex.Message);
+                        return false;
                     }
 
                     try
@@ -747,6 +778,54 @@ namespace MissionPlanner.Utilities
 
             updateProgress(0, "ERROR: No Response from board");
             return false;
+        }
+
+        private void PrepareSelectedBoard(DeviceInfo target)
+        {
+            var port = FmtFirmwarePort.CurrentName(target);
+            if (port == null)
+                return; // The bootloader may still be enumerating.
+
+            FmtSerialPortHandoff.Prepare(port, MainV2.Comports.ToArray().Concat(new[] { MainV2.comPort }));
+            try
+            {
+                if (FmtFirmwarePort.IdentifyBootloader(port).HasValue)
+                    return;
+            }
+            catch (Exception ex)
+            {
+                log.Debug("Checking for MAVLink on " + port, ex);
+            }
+
+            // The active telemetry link may belong to an entirely different aircraft.
+            // Keep ownership local and close the port before scanning for the bootloader.
+            if (!string.Equals(port, FmtFirmwarePort.CurrentName(target), StringComparison.OrdinalIgnoreCase))
+                return;
+            int baud = MainV2.comPort.BaseStream is SerialPort current &&
+                string.Equals(port, current.PortName, StringComparison.OrdinalIgnoreCase) && current.BaudRate > 0
+                ? current.BaudRate : 115200;
+            try
+            {
+                updateProgress(-1, port + " MAVLink");
+                using (var link = new MAVLinkInterface { BaseStream = new SerialPort(port, baud) })
+                {
+                    link.BaseStream.Open();
+                    var heartbeat = link.getHeartBeat();
+                    if (heartbeat.Length > 5)
+                    {
+                        link.sysidcurrent = heartbeat.sysid;
+                        link.compidcurrent = heartbeat.compid;
+                        updateProgress(-1, port + " Reboot to Bootloader");
+                        link.doReboot(true);
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Warn("Could not request bootloader on " + port, ex);
+            }
+            CustomMessageBox.Show(Strings.PleaseUnplugTheBoardAnd);
         }
 
         private void AttemptRebootToBootloader()

@@ -18,5 +18,7 @@
         /// device vid pid in windows format
         /// </summary>
         public string hardwareid;
+        /// <summary>Physical USB port path shared by application and bootloader interfaces.</summary>
+        public string usbLocation;
     }
 }
