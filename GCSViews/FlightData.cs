@@ -6655,6 +6655,7 @@ namespace MissionPlanner.GCSViews
         {
             try
             {
+                hud1.MainChipModel = FmtMainChipModel.GetDisplayText(MainV2.comPort);
                 if (this.Visible && !this.IsDisposed)
                 {
                     UpdateFmtInitialMapZoom();

@@ -1035,6 +1035,19 @@ namespace MissionPlanner.Controls
         [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values")]
         public bool connected { get; set; }
 
+        private string mainChipModel = string.Empty;
+        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string MainChipModel
+        {
+            get => mainChipModel;
+            set
+            {
+                if (mainChipModel == value) return;
+                mainChipModel = value;
+                Invalidate();
+            }
+        }
+
         [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values")]
         public float groundalt { get; set; }
 
@@ -2986,6 +2999,13 @@ namespace MissionPlanner.Controls
                     DrawFmtBadgeColumns(throttleBadge, "油門", _throttlePercent.ToString("0"), "%", font, fontsize);
                 }
 
+                if (connected && !string.IsNullOrEmpty(MainChipModel))
+                {
+                    // Keep the annotation below the heading tape and above the link indicator.
+                    graphicsObject.ResetTransform();
+                    DrawMainChipModel(headbg.Bottom, fontsize);
+                }
+
                 if (displayconninfo)
                 {
                     // Signal strength indicator positioned above scrollbg
@@ -3788,11 +3808,91 @@ namespace MissionPlanner.Controls
         readonly float[] texCoords = { 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f };
         readonly float[] _vertices = new float[8]; // reusable vertices array
 
-        void drawstring(string text, Font font, float fontsize, SolidBrush brush, float x, float y, bool center = false)
+        private string chipLayoutText;
+        private Size chipLayoutSize;
+        private float chipScale;
+        private readonly List<(string text, float width)> chipLines = new List<(string, float)>();
+
+        private void DrawMainChipModel(int headingBottom, int fontsize)
+        {
+            var text = MainChipModel;
+            float top = headingBottom + fontsize * 0.35f;
+            float size = fontsize + 2;
+            if (text != chipLayoutText || Size != chipLayoutSize)
+            {
+                LayoutChipModel(text, size, top);
+                chipLayoutText = text;
+                chipLayoutSize = Size;
+            }
+            foreach (var line in chipLines)
+            {
+                drawstring(line.text, font, size, _redBrush, Width - fontsize * 0.5f - line.width * chipScale,
+                    top, textScale: chipScale);
+                top += size * 1.25f * chipScale;
+            }
+        }
+
+        private void LayoutChipModel(string text, float size, float top)
+        {
+            // Use the renderer's glyph advances even when the first frame has an empty cache.
+            var offsets = new float[text.Length + 1];
+            int key = (int)(size * 1000) ^ _redBrush.Color.ToArgb();
+            using (var path = new GraphicsPath())
+            {
+                for (int i = 0; i < text.Length; i++)
+                {
+                    int advance;
+                    if (charDict.TryGetValue(text[i] ^ key, out var glyph))
+                        advance = glyph.width;
+                    else
+                    {
+                        path.Reset();
+                        path.AddString(text[i].ToString(), font.FontFamily, 0, size + 5, Point.Empty,
+                            StringFormat.GenericTypographic);
+                        advance = (int)(Math.Max(Width / 150f, path.PointCount == 0 ? 0 : path.GetBounds().Right) + 2);
+                    }
+                    offsets[i + 1] = offsets[i] + advance * (size / (size + 5));
+                }
+            }
+
+            // Keep a near-fit on one line. For longer names prefer spaces, then wrap unbroken codes.
+            float width = Width / 3f;
+            float height = Height / 4f - 1.6f * (size - 2) - top;
+            float rollRadius = (int)(Height / 15.0 * 4.9) + 4 * (Height / 66) + size + 2;
+            float singleLine = Math.Min(1f, width / offsets[text.Length]);
+            chipScale = singleLine >= 0.8f ? singleLine : 1f;
+            for (; ; chipScale -= 0.05f)
+            {
+                chipLines.Clear();
+                for (int start = 0; start < text.Length;)
+                {
+                    // Lower lines have less room beside the curved bank-angle scale.
+                    float bottom = top + (chipLines.Count + 1) * size * 1.25f * chipScale;
+                    float dy = Height / 2f - bottom;
+                    float arc = (float)Math.Sqrt(Math.Max(0, rollRadius * rollRadius - dy * dy));
+                    float available = Math.Min(width, Width / 2f - arc - (size - 2));
+                    int end = start + 1;
+                    int space = -1;
+                    while (end < text.Length && (offsets[end + 1] - offsets[start]) * chipScale <= available + 0.01f)
+                    {
+                        if (char.IsWhiteSpace(text[end])) space = end;
+                        end++;
+                    }
+                    if (end < text.Length && !char.IsWhiteSpace(text[end]) && space > start) end = space;
+                    chipLines.Add((text.Substring(start, end - start), offsets[end] - offsets[start]));
+                    start = end;
+                    while (start < text.Length && char.IsWhiteSpace(text[start])) start++;
+                }
+                if (chipLines.Count * size * 1.25f * chipScale <= height || chipScale <= 0.1f) return;
+            }
+        }
+
+        void drawstring(string text, Font font, float fontsize, SolidBrush brush, float x, float y, bool center = false,
+            float textScale = 1f)
         {
             if (!opengl)
             {
-                drawstringGDI(text, font, fontsize, brush, x, y, center);
+                drawstringGDI(text, font, fontsize, brush, x, y, center, textScale);
                 return;
             }
 
@@ -3883,6 +3983,7 @@ namespace MissionPlanner.Controls
                 x -= size.Width / 2f;
             }
 
+            float scale = fontsize / (fontsize + 5) * textScale;
             foreach (char cha in text)
             {
                 int charid = (int)cha ^ fontsizeKey ^ brushColorArgb;
@@ -3952,7 +4053,6 @@ namespace MissionPlanner.Controls
                 if (cha != ' ')
                 {
                     // Scale to make rendered height exactly fontsize
-                    float scale = fontsize / (fontsize + 5);
                     float w = charData.bitmap.Width * scale;
                     float h = charData.bitmap.Height * scale;
                     _vertices[0] = x;     _vertices[1] = y + h;
@@ -3965,7 +4065,7 @@ namespace MissionPlanner.Controls
                     GL.DrawArrays(PrimitiveType.Quads, 0, 4);
                 }
 
-                x += charData.width * (fontsize / (fontsize + 5));
+                x += charData.width * scale;
             }
             GL.DisableClientState(ArrayCap.TextureCoordArray);
             GL.DisableClientState(ArrayCap.VertexArray);
@@ -3973,7 +4073,8 @@ namespace MissionPlanner.Controls
             GL.BindTexture(TextureTarget.Texture2D, 0);
         }
 
-        void drawstringGDI(string text, Font font, float fontsize, SolidBrush brush, float x, float y, bool center = false)
+        void drawstringGDI(string text, Font font, float fontsize, SolidBrush brush, float x, float y, bool center = false,
+            float textScale = 1f)
         {
             if (string.IsNullOrEmpty(text))
                 return;
@@ -4032,6 +4133,7 @@ namespace MissionPlanner.Controls
                 x -= size.Width / 2f;
             }
 
+            float scale = fontsize / (fontsize + 5) * textScale;
             foreach (char cha in text)
             {
                 int charid = (int)cha ^ fontsizeKey ^ brushColorArgb;
@@ -4079,13 +4181,12 @@ namespace MissionPlanner.Controls
                 if (cha != ' ')
                 {
                     // Scale to make rendered height exactly fontsize
-                    float scale = fontsize / (fontsize + 5);
                     int w = (int)(charData.bitmap.Width * scale);
                     int h = (int)(charData.bitmap.Height * scale);
                     DrawImage(charData.bitmap, (int)x, (int)y, w, h, charData.gltextureid);
                 }
 
-                x += charData.width * (fontsize / (fontsize + 5));
+                x += charData.width * scale;
             }
         }
 

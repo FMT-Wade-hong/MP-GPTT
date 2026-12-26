@@ -1,5 +1,14 @@
 # FMTPlanner 版本更新紀錄
 
+## FeiMaoTecPlanner V1.3.3（2026-12-26）
+
+- 「軟體設定」新增「主晶片型號」與「顯示」勾選框。手動輸入的型號和勾選狀態會自動保存在本機，取消勾選保留文字。
+- 勾選且收到飛控即時資料時，HUD 右上方以紅字顯示完整型號。中英文長名稱隨視窗大小縮放或分行。斷線、超過 3 秒未收到有效封包或回放 TLOG 時隱藏。
+- 修正偏航角速度 P、I、D 與穩定偏航 P 的輸入範圍和小數位數。進階調校與 VTOL 進階調校在飛控解鎖時仍可直接輸入數值，寫入後讀回核對。
+- 修正完整參數列表「範圍／選項」欄輸入偏航增益時焦點跳回表格的問題。按 `Ctrl+S` 會先核對正在編輯的數值，避免誤用前一次暫存值。
+
+[V1.3.3 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.3) · [Windows ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.3/FMTPlanner-V1.3.3.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.3/FMTPlanner-V1.3.3.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.3.md)
+
 ## FeiMaoTecPlanner V1.3.2（2026-12-21）
 
 - 修正等候寫入時切換 COM 可能誤送命令，以及交換輸出期間按停止後切頁可能遺失停止要求的問題。

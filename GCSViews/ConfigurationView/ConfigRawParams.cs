@@ -413,8 +413,25 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
         }
 
+        private bool CommitYawEditor()
+        {
+            if (optionsControl?.ContainsFocus != true ||
+                !FmtYawPid.IsGain(Convert.ToString(Params.CurrentRow?.Cells[Command.Index].Value))) return true;
+
+            // Ctrl+S leaves keyboard focus in the editor. Reading Value forces
+            // NumericUpDown to parse pending text and raise ValueChanged before staging.
+            var editor = optionsControl.Controls.OfType<NumericUpDown>().FirstOrDefault();
+            return editor == null || (decimal.TryParse(editor.Text, NumberStyles.Number,
+                CultureInfo.CurrentCulture, out var typed) && editor.Value == typed);
+        }
+
         private void BUT_writePIDS_Click(object sender, EventArgs e)
         {
+            if (!CommitYawEditor())
+            {
+                CustomMessageBox.Show("請先輸入有效的偏航增益數值。", "寫入參數");
+                return;
+            }
             if (Params.IsCurrentCellInEditMode && !Params.EndEdit()) return;
             if (_changes.Count == 0)
             {
@@ -539,6 +556,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
 
         private void ValidateParameterEdit(DataGridViewCellEventArgs e)
         {
+            var yawGain = FmtYawPid.IsGain(Convert.ToString(Params[Command.Index, e.RowIndex].Value));
             try
             {
                 if (Params[Command.Index, e.RowIndex].Value.ToString().EndsWith("_REV") &&
@@ -580,7 +598,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                     }
                 }
 
-                if (ParameterMetaDataRepository.GetParameterRange(Params[Command.Index, e.RowIndex].Value.ToString(),
+                if (!yawGain && ParameterMetaDataRepository.GetParameterRange(Params[Command.Index, e.RowIndex].Value.ToString(),
                     ref min, ref max, (fmtMetadataVehicle ?? MainV2.comPort.MAV.cs.firmware.ToString())))
                 {
                     if (newvalue > max || newvalue < min)
@@ -604,7 +622,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 _changes[Params[Command.Index, e.RowIndex].Value] = newvalue;
 
                 Params.CellValueChanged -= Params_CellValueChanged;
-                Params[e.ColumnIndex, e.RowIndex].Value = newvalue.ToString();
+                Params[e.ColumnIndex, e.RowIndex].Value = yawGain
+                    ? FormatDecimalParameter(newvalue.ToString("R", CultureInfo.CurrentCulture))
+                    : newvalue.ToString();
                 Params.CellValueChanged += Params_CellValueChanged;
             }
             catch (Exception)
@@ -613,7 +633,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             }
 
 
-            Params.Focus();
+            if (!yawGain || optionsControl?.ContainsFocus != true) Params.Focus();
         }
 
         private static string AddNewLinesForTooltip(string text)
@@ -3219,6 +3239,28 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 };
             }
 
+            else if (FmtYawPid.IsGain(param_name))
+            {
+                var valueCell = Params[Value.Index, e.RowIndex];
+                var num = new NumericUpDown { Dock = DockStyle.Fill };
+                FmtYawPid.AllowDirectEntry(num, param_name);
+                double inc = 0;
+                num.Increment = ParameterMetaDataRepository.GetParameterIncrement(param_name, ref inc, vehicle) && inc > 0
+                    ? (decimal)inc : 0.001m;
+                string text = valueCell.Value?.ToString();
+                if (decimal.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) ||
+                    decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+                    num.Value = value;
+
+                // Wait for a complete number. Sending the first '0' of '0.01'
+                // to the grid immediately triggers validation and steals focus.
+                num.ValueChanged += (s, a) =>
+                {
+                    if (valueCell.DataGridView != Params || valueCell.ReadOnly) return;
+                    valueCell.Value = num.Value.ToString(CultureInfo.InvariantCulture);
+                };
+                ShowNumericOptions(num, e.RowIndex);
+            }
             // Otherwise, this is a simple numeric parameter
             else
             {
@@ -3257,19 +3299,21 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                         Params.CurrentRow.Cells[Value.Index].Value = num.Text;
                         Params.Invalidate();
                     };
-
-                    ThemeManager.ApplyThemeTo(num);
-
-                    optionsControl = new Panel();
-                    ((Panel)optionsControl).BackColor = Params.Rows[e.RowIndex].InheritedStyle.BackColor;
-                    optionsControl.Controls.Add(num);
-                    optionsControl.Bounds = Params.GetCellDisplayRectangle(Options.Index, e.RowIndex, false);
-                    Params.Controls.Add(optionsControl);
+                    ShowNumericOptions(num, e.RowIndex);
 
                 }
 
             }
 
+        }
+
+        private void ShowNumericOptions(NumericUpDown editor, int rowIndex)
+        {
+            ThemeManager.ApplyThemeTo(editor);
+            optionsControl = new Panel { BackColor = Params.Rows[rowIndex].InheritedStyle.BackColor };
+            optionsControl.Controls.Add(editor);
+            optionsControl.Bounds = Params.GetCellDisplayRectangle(Options.Index, rowIndex, false);
+            Params.Controls.Add(optionsControl);
         }
 
         // Upate the size and location of our options control whenever a scroll or resize happens

@@ -1,5 +1,6 @@
 param([string]$Directory='bin/Release124/net461', [ValidateRange(30,1800)][int]$Seconds=600,
-    [string]$Report='tmp/release124-soak.json', [switch]$NoForcedGc, [switch]$ExerciseFuel)
+    [string]$Report='tmp/release124-soak.json', [switch]$NoForcedGc, [switch]$ExerciseFuel,
+    [switch]$ExerciseChipModel)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Test-RoverChinese.ps1" -Directory $Directory
 Add-Type -TypeDefinition @'
@@ -55,6 +56,11 @@ try {
         $frames++
         foreach($hud in @($gdi,$gl)) {
             $previousFrame=$hud.streamjpg
+            if ($ExerciseChipModel) {
+                # Repeatedly change the label and live state as both HUDs resize.
+                $hud.connected = ($frames % 40) -lt 35
+                $hud.MainChipModel = @('', 'STM32H743', 'AIDC STM32H743VIT6', ('W' * 64))[[int]($frames / 15) % 4]
+            }
             if ($ExerciseFuel) {
                 # Cycle through every integer percentage and one missing reading.
                 $level = $frames % 102
@@ -109,6 +115,7 @@ try {
     [pscustomobject]@{Passed=$true; DurationSeconds=[Math]::Round($clock.Elapsed.TotalSeconds,1);
         FramesPerHud=$frames; IcePages=$pages; OpenGL=$gl.opengl; Samples=$samples.ToArray();
         GrowthAfterWarmup=$growth; ForcedGcBeforeSample=(!$NoForcedGc); ExercisedFuel=[bool]$ExerciseFuel;
+        ExercisedChipModel=[bool]$ExerciseChipModel;
         Note=$(if($NoForcedGc){'Offline WinForms/GDI/OpenGL exercise with normal GC; samples include uncollected allocations; no vehicle or flight validation.'}else{'Offline WinForms/GDI/OpenGL exercise; GC at samples measures retained resources; no vehicle or flight validation.'})} |
         ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $Report -Encoding UTF8
     Write-Output "PASS: $Seconds-second offline soak; $frames frames per HUD; $pages ICE lifecycles; repeated mode resizing; bounded sampled resources; forced GC=$(!$NoForcedGc)."

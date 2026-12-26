@@ -62,7 +62,7 @@ $publicArtwork = @($projectXml.SelectNodes('//EmbeddedResource[@Include]') |
     ForEach-Object { [IO.Path]::GetFileName($_.Include) })
 $publicArtwork += @('fmt-login-v111.png', 'fmt-splash-v111.png') # Screenshots linked by the public manual.
 $guides = @('README.md', 'FrameParams/README.md', 'MQTT-EMBEDDED.md', 'SIK-SETTINGS.md', 'P400-AT-README.md',
-    "RELEASE-AUDIT-V$ReleaseVersion.md", 'RELEASE-AUDIT-V1.3.1.md', 'RELEASE-AUDIT-V1.3.0.md', 'RELEASE-AUDIT-V1.2.4.md',
+    "RELEASE-AUDIT-V$ReleaseVersion.md", 'RELEASE-AUDIT-V1.3.2.md', 'RELEASE-AUDIT-V1.3.1.md', 'RELEASE-AUDIT-V1.3.0.md', 'RELEASE-AUDIT-V1.2.4.md',
     'RELEASE-AUDIT-V1.2.5.md', 'RELEASE-AUDIT-V1.2.6.md',
     'GitHubIssueAudit-20261127.txt', 'FullFunction-Verification-20261127.txt',
     'Stability-Verification-20261127.txt', 'ParameterDownload-Verification-20261127.txt') | Select-Object -Unique
@@ -94,7 +94,7 @@ $excludedFiles = @()
 $excludedBytes = 0L
 
 function Get-ReleaseExclusionReason([string]$RelativePath) {
-    if ($RelativePath -match '(?i)(^|[\\/])(github-audit-[^\\/]+|stability-lifecycle-[^\\/]+|mission-clear-test-data|parameter-download-test-data)([\\/]|$)') {
+    if ($RelativePath -match '(?i)(^|[\\/])(github-audit-[^\\/]+|stability-lifecycle-[^\\/]+|mission-clear-test-data|parameter-download-test-data|parameter-write-test-data)([\\/]|$)') {
         return 'isolated regression settings, signing fixtures and downloaded test data'
     }
     if ($RelativePath -match '(?i)(^|[\\/])(crash-test-[^\\/]+|Diagnostics)([\\/]|$)') {
@@ -120,7 +120,7 @@ function Get-ReleaseExclusionReason([string]$RelativePath) {
     $extension = [IO.Path]::GetExtension($RelativePath)
     if ($RelativePath -match '(?i)(^|[\\/])(private-signing|tmp|logs|gmapcache|mqtt|\.git)([\\/]|$)' -or
         $RelativePath -match '(?i)(^|[\\/])(config\.xml|authkeys\.xml|settings\.json|password\.bin|\.env)$' -or
-        $RelativePath -match '(?i)\.remember-login(?:\.[0-9a-f]{32}\.tmp)?$' -or
+        $RelativePath -match '(?i)\.(remember-login|hud-chip)(?:\.[0-9a-f]{32}\.tmp)?$' -or
         $extension -match '(?i)^\.(dpapi|pfx|p12|key|tlog|rlog|dmp|log)$') {
         return 'private configuration, credentials, logs or test artifacts'
     }

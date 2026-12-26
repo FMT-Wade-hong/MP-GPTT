@@ -182,6 +182,8 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 MainV2.comPort.MAV.param);
             STB_YAW_P.setup(0, 0, 1, 0.001f, new[] {"STB_YAW_P", "ATC_ANG_YAW_P", "Q_A_ANG_YAW_P"},
                 MainV2.comPort.MAV.param);
+            foreach (var yaw in new[] { STB_YAW_P, RATE_YAW_P, RATE_YAW_I, RATE_YAW_D })
+                FmtYawPid.AllowDirectEntry(yaw, yaw.ParamName);
 
 
             THR_ACCEL_P.setup(0, 0, 1, 0.001f, new[] { "THR_ACCEL_P", "ACCEL_Z_P", "PSC_ACCZ_P", "Q_P_ACCZ_P", "PSC_D_ACC_P", "Q_P_D_ACC_P" },

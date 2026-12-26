@@ -10,6 +10,7 @@ Copy-Item -LiteralPath $sourceBinary -Destination (Join-Path $source 'FMTPlanner
 $excluded=@('authkeys.xml','user/authkeys.xml','github-audit-fixture/authkeys.xml',
     'github-audit-fixture/plugins/Probe.dll','stability-lifecycle-fixture/stability-test.xml',
     'mission-clear-test-data/mission.dat','parameter-download-test-data/cache.xml',
+    'parameter-write-test-data/pid-test.xml','config.xml.hud-chip','old/profile.xml.hud-chip.0123456789abcdef0123456789abcdef.tmp',
     'GitHubAudit125Harness.exe','StabilityLifecycleHarness.exe.config','mission-reset-640.png',
     'config.xml.remember-login','old/profile.xml.remember-login.0123456789abcdef0123456789abcdef.tmp','user/mqtt-password.dpapi')
 $retained=@('aircraft.xml','normal-runtime/data.json','plugins/operational.dll')

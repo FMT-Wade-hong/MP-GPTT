@@ -1,5 +1,6 @@
 ﻿using DirectShowLib;
 using MissionPlanner.Controls;
+using MissionPlanner.FMT;
 using MissionPlanner.Joystick;
 using MissionPlanner.Maps;
 using MissionPlanner.Utilities;
@@ -17,10 +18,13 @@ using WebCamService;
 
 namespace MissionPlanner.GCSViews.ConfigurationView
 {
-    public partial class ConfigPlanner : MyUserControl, IActivate
+    public partial class ConfigPlanner : MyUserControl, IActivate, IDeactivate
     {
         private List<CultureInfo> _languages;
         private bool startup;
+        private bool chipModelDirty;
+        private TextBox chipModelInput;
+        private ErrorProvider chipModelError;
         static temp temp;
 
         public ConfigPlanner()
@@ -41,6 +45,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 }
             };
             Controls.Add(mapIcons);
+            ConfigureChipModel(mapIcons.Bottom + 12);
             AutoScroll = true;
             var effectiveIdTimer = new System.Windows.Forms.Timer(components) { Interval = 500 };
             effectiveIdTimer.Tick += (s, e) =>
@@ -77,6 +82,63 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             );
         }
 
+
+        private void ConfigureChipModel(int top)
+        {
+            var title = new Label { Name = "LBL_FmtChipModel", Text = "主晶片型號", AutoSize = true };
+            var show = new CheckBox
+            {
+                Name = "CHK_FmtShowChipModel", Text = "顯示", AutoSize = true,
+                Checked = FmtMainChipModel.Show, AccessibleName = "在 HUD 顯示主晶片型號"
+            };
+            chipModelInput = new TextBox
+            {
+                Name = "TXT_FmtChipModel", AccessibleName = title.Text, MaxLength = 64,
+                Width = CMB_mapCache.Width * 2, Text = FmtMainChipModel.Model
+            };
+            Controls.AddRange(new Control[] { title, show, chipModelInput });
+            title.Location = new Point(label13.Left, top + (chipModelInput.Height - title.Height) / 2);
+            show.Location = new Point(Math.Max(CMB_mapCache.Left, title.Right + 8), top + (chipModelInput.Height - show.Height) / 2);
+            chipModelInput.Location = new Point(show.Right + 8, top);
+
+            var saveTimer = new System.Windows.Forms.Timer(components) { Interval = 400 };
+            saveTimer.Tick += (s, e) =>
+            {
+                saveTimer.Stop();
+                SaveChipModel();
+            };
+            EventHandler changed = (s, e) =>
+            {
+                FmtMainChipModel.Model = chipModelInput.Text;
+                FmtMainChipModel.Show = show.Checked;
+                chipModelDirty = true;
+                saveTimer.Stop();
+                saveTimer.Start();
+            };
+            chipModelInput.TextChanged += changed;
+            show.CheckedChanged += changed;
+            Disposed += (s, e) => SaveChipModel();
+        }
+
+        public void Deactivate() => SaveChipModel();
+
+        private void SaveChipModel()
+        {
+            if (!chipModelDirty) return;
+            try
+            {
+                FmtMainChipModel.Save();
+                chipModelDirty = false;
+                if (!IsDisposed) chipModelError?.Clear();
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
+            {
+                log4net.LogManager.GetLogger(typeof(ConfigPlanner)).Warn("Could not save HUD chip model", ex);
+                if (IsDisposed || Disposing) return;
+                if (chipModelError == null) chipModelError = new ErrorProvider(components);
+                chipModelError.SetError(chipModelInput, "無法儲存主晶片型號，請檢查設定檔權限。");
+            }
+        }
 
         // Called every time that this control is made current in the backstage view
         public void Activate()

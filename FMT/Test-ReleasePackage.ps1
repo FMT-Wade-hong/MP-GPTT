@@ -24,10 +24,10 @@ try {
     if(@($names | Select-Object -Unique).Count -ne $names.Count){throw 'Duplicate ZIP entries'}
     foreach($name in $names) {
         if(!$name.StartsWith($prefix) -or $name -match '(^|/)\.\.(/|$)'){throw "Invalid package path: $name"}
-        if($name -match '(?i)/(github-audit-[^/]+|stability-lifecycle-[^/]+|mission-clear-test-data|parameter-download-test-data)/|/authkeys\.xml$') {
+        if($name -match '(?i)/(github-audit-[^/]+|stability-lifecycle-[^/]+|mission-clear-test-data|parameter-download-test-data|parameter-write-test-data)/|/authkeys\.xml$') {
             throw "Regression settings or signing keys in package: $name"
         }
-        if($name -match '(?i)H420-source-full|FlightLogViewer|Harness\.exe|crash-test-|/Diagnostics/|/mode-scale-|/screen-\d|/screen-size-|/mission-reset-\d+\.png$|preview\.png$|\.remember-login(?:\.[0-9a-f]{32}\.tmp)?$|\.(dpapi|pfx|p12|key|tlog|rlog|dmp|log|pdb)$|/(config\.xml|settings\.json|password\.bin|\.env)$') {
+        if($name -match '(?i)H420-source-full|FlightLogViewer|Harness\.exe|crash-test-|/Diagnostics/|/mode-scale-|/screen-\d|/screen-size-|/mission-reset-\d+\.png$|preview\.png$|\.(remember-login|hud-chip)(?:\.[0-9a-f]{32}\.tmp)?$|\.(dpapi|pfx|p12|key|tlog|rlog|dmp|log|pdb)$|/(config\.xml|settings\.json|password\.bin|\.env)$') {
             throw "Private or test artifact in package: $name"
         }
     }
