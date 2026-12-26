@@ -1,18 +1,27 @@
-# FeiMaoTecPlanner V1.3.3（FMTPlanner）使用手冊
+# FeiMaoTecPlanner V1.3.4（FMTPlanner）使用手冊
 
-下載 [FMTPlanner-V1.3.3.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.3/FMTPlanner-V1.3.3.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.3.exe`。[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.3/FMTPlanner-V1.3.3.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.3.md) · [更新紀錄](CHANGELOG-FMT.md)
+下載 [FMTPlanner-V1.3.4.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.4.exe`。[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.4.md) · [更新紀錄](CHANGELOG-FMT.md)
 
 ## 在 HUD 顯示主晶片型號
 
-1. 開啟 **配置／測試 → 軟體設定**，在頁面下方找到「主晶片型號」。
-2. 輸入最多 64 個字元，可混用中文、英文字母及數字。勾選 **顯示**，程式會自動在本機儲存文字和勾選狀態。
-3. 連線飛控並收到有效資料後，查看 HUD 右上方的紅字。長型號會自動縮小或分行，以保留完整文字。
+連線後，查看「飛行數據」頁面 HUD 右上角的紅字。第一行顯示主晶片型號，第二行顯示韌體名稱與版本。下圖的飛控使用 `STM32H743`，韌體為 `ArduCopter V4.7.3`。
 
-![模擬連線時，主晶片型號顯示在航向刻度下方、訊號指示上方](FMT/ManualImages/hud-chip-v133.png)
+![模擬飛控連線時的主晶片型號與韌體版本](FMT/ManualImages/hud-chip-v134.png)
 
-預設不勾選。取消勾選會隱藏文字並保留型號。斷線、超過 3 秒未收到有效封包或回放 TLOG 時，HUD 也會隱藏型號。即時資料恢復後，若仍勾選且欄位有內容，便會再次顯示。
+開啟 **配置／測試 → 軟體設定**，在頁面下方找到 **主晶片型號**。首次使用預設勾選 **顯示**，升級時會沿用原本的勾選狀態。
 
-型號由使用者手動填寫。同一份本機設定會套用到不同機體，切換飛控時請核對文字。此設定不會寫入飛控。
+| 想要的效果 | 操作方式 |
+|---|---|
+| 自動辨識 | 勾選 **顯示**，將輸入框留空。若已有手動名稱，也可以在輸入框按右鍵選 **恢復自動辨識**。 |
+| 自訂這台飛控的名稱 | 連線後輸入最多 64 個字元，可混用中文、英文和數字。手動名稱會優先顯示，過長時會縮小或換行。 |
+| 沿用 V1.3.3 的名稱 | 舊版名稱和離線時輸入的文字會保留為離線草稿。連上對應飛控後，在輸入框按右鍵選 **套用離線草稿**。 |
+| 隱藏兩行紅字 | 取消勾選 **顯示**。已儲存的型號會保留。 |
+
+**切換飛控。** FMTPlanner 依飛控的唯一識別碼（UID）在本機分別儲存自動辨識結果和手動名稱，不會寫入飛控。從[機體選單](#多個-com-埠與系統編號)換機後，程式會切換至對應的資料。若尚未收到 UID，輸入的名稱暫時用於本次連線，收到有效 UID 後才會綁定儲存。
+
+**辨識結果。** 程式會從飛控回報的硬體資訊辨識 STM32 型號。在支援 MAVFTP 的 ArduPilot 飛控上，必要時會等參數下載完成、通訊空閒後，再讀取韌體內的硬體定義。這項資料無法確認晶片的完整封裝料號。若已有相同 UID 的辨識紀錄，可先顯示上次的型號。沒有可用資料時，對應欄位會顯示「主晶片未識別」或「韌體未識別」。
+
+斷線、超過 3 秒未收到有效封包或回放 TLOG 時，兩行都會隱藏。若地面端 COM 埠保持開啟，無線訊號恢復後可能需要等飛控再次回報身分，才會恢復顯示。
 
 ## 調整偏航 PID
 
@@ -102,7 +111,7 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 
 ## 目錄
 
-- [在 HUD 顯示主晶片型號](#在-hud-顯示主晶片型號)
+- [在 HUD 顯示主晶片型號與韌體版本](#在-hud-顯示主晶片型號)
 - [調整偏航 PID](#調整偏航-pid)
 - [馬達測試](#馬達測試)
 - [主要更動與介面樣式](#主要更動與介面樣式)
@@ -164,9 +173,9 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 
 ![FMTPlanner V1.1.6 登入畫面](FMT/Assets/fmt-login-v111.png)
 
-1. 從 [V1.3.3 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.3)下載 `FMTPlanner-V1.3.3.zip` 和同名的 `.sha256` 校驗檔。在該資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.3.zip -Algorithm SHA256`，核對結果與校驗檔第一欄是否相同。
+1. 從 [V1.3.4 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.4)下載 `FMTPlanner-V1.3.4.zip` 和同名的 `.sha256` 校驗檔。在該資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.4.zip -Algorithm SHA256`，核對結果與校驗檔第一欄是否相同。
 2. 將 ZIP 完整解壓縮到可寫入的資料夾，不要直接在壓縮檔內執行。
-3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.3.exe`。
+3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.4.exe`。
 4. 在登入畫面輸入預設帳號與密碼：
 
    - 帳號：`FMT`

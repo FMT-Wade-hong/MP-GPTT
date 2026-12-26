@@ -1048,6 +1048,19 @@ namespace MissionPlanner.Controls
             }
         }
 
+        private string mainChipFirmware = string.Empty;
+        [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+        public string MainChipFirmware
+        {
+            get => mainChipFirmware;
+            set
+            {
+                if (mainChipFirmware == value) return;
+                mainChipFirmware = value;
+                Invalidate();
+            }
+        }
+
         [System.ComponentModel.Browsable(true), System.ComponentModel.Category("Values")]
         public float groundalt { get; set; }
 
@@ -2999,7 +3012,7 @@ namespace MissionPlanner.Controls
                     DrawFmtBadgeColumns(throttleBadge, "油門", _throttlePercent.ToString("0"), "%", font, fontsize);
                 }
 
-                if (connected && !string.IsNullOrEmpty(MainChipModel))
+                if (connected && (!string.IsNullOrEmpty(MainChipModel) || !string.IsNullOrEmpty(MainChipFirmware)))
                 {
                     // Keep the annotation below the heading tape and above the link indicator.
                     graphicsObject.ResetTransform();
@@ -3809,6 +3822,7 @@ namespace MissionPlanner.Controls
         readonly float[] _vertices = new float[8]; // reusable vertices array
 
         private string chipLayoutText;
+        private string chipLayoutFirmware;
         private Size chipLayoutSize;
         private float chipScale;
         private readonly List<(string text, float width)> chipLines = new List<(string, float)>();
@@ -3816,12 +3830,14 @@ namespace MissionPlanner.Controls
         private void DrawMainChipModel(int headingBottom, int fontsize)
         {
             var text = MainChipModel;
+            var firmware = MainChipFirmware;
             float top = headingBottom + fontsize * 0.35f;
             float size = fontsize + 2;
-            if (text != chipLayoutText || Size != chipLayoutSize)
+            if (text != chipLayoutText || firmware != chipLayoutFirmware || Size != chipLayoutSize)
             {
-                LayoutChipModel(text, size, top);
+                LayoutChipModel(text ?? string.Empty, firmware ?? string.Empty, size, top);
                 chipLayoutText = text;
+                chipLayoutFirmware = firmware;
                 chipLayoutSize = Size;
             }
             foreach (var line in chipLines)
@@ -3832,9 +3848,11 @@ namespace MissionPlanner.Controls
             }
         }
 
-        private void LayoutChipModel(string text, float size, float top)
+        private void LayoutChipModel(string model, string firmware, float size, float top)
         {
-            // Use the renderer's glyph advances even when the first frame has an empty cache.
+            // Measure both fields together, but always start firmware on its own line.
+            string text = model + firmware;
+            int firstEnd = model.Length == 0 ? text.Length : model.Length;
             var offsets = new float[text.Length + 1];
             int key = (int)(size * 1000) ^ _redBrush.Color.ToArgb();
             using (var path = new GraphicsPath())
@@ -3855,35 +3873,55 @@ namespace MissionPlanner.Controls
                 }
             }
 
-            // Keep a near-fit on one line. For longer names prefer spaces, then wrap unbroken codes.
             float width = Width / 3f;
             float height = Height / 4f - 1.6f * (size - 2) - top;
             float rollRadius = (int)(Height / 15.0 * 4.9) + 4 * (Height / 66) + size + 2;
-            float singleLine = Math.Min(1f, width / offsets[text.Length]);
-            chipScale = singleLine >= 0.8f ? singleLine : 1f;
-            for (; ; chipScale -= 0.05f)
+            float AvailableWidth(int row)
             {
+                // Lower lines have less room beside the curved bank-angle scale.
+                float bottom = top + row * size * 1.25f * chipScale;
+                float dy = Height / 2f - bottom;
+                float arc = (float)Math.Sqrt(Math.Max(0, rollRadius * rollRadius - dy * dy));
+                return Math.Min(width, Width / 2f - arc - (size - 2));
+            }
+
+            // Prefer two complete lines at a readable scale before wrapping a long custom name.
+            chipLines.Clear();
+            bool hasBoth = firstEnd < text.Length;
+            for (int percent = 100; percent >= 70; percent -= 5)
+            {
+                chipScale = percent / 100f;
+                if ((hasBoth ? 2 : 1) * size * 1.25f * chipScale > height ||
+                    offsets[firstEnd] * chipScale > AvailableWidth(1) ||
+                    (hasBoth && (offsets[text.Length] - offsets[firstEnd]) * chipScale > AvailableWidth(2)))
+                    continue;
+                chipLines.Add((text.Substring(0, firstEnd), offsets[firstEnd]));
+                if (hasBoth) chipLines.Add((firmware, offsets[text.Length] - offsets[firstEnd]));
+                return;
+            }
+
+            // For longer names prefer spaces, then wrap unbroken codes without truncating.
+            for (int percent = 100; percent >= 10; percent -= 5)
+            {
+                chipScale = percent / 100f;
                 chipLines.Clear();
                 for (int start = 0; start < text.Length;)
                 {
-                    // Lower lines have less room beside the curved bank-angle scale.
-                    float bottom = top + (chipLines.Count + 1) * size * 1.25f * chipScale;
-                    float dy = Height / 2f - bottom;
-                    float arc = (float)Math.Sqrt(Math.Max(0, rollRadius * rollRadius - dy * dy));
-                    float available = Math.Min(width, Width / 2f - arc - (size - 2));
+                    float available = AvailableWidth(chipLines.Count + 1);
+                    int limit = start < firstEnd ? firstEnd : text.Length;
                     int end = start + 1;
                     int space = -1;
-                    while (end < text.Length && (offsets[end + 1] - offsets[start]) * chipScale <= available + 0.01f)
+                    while (end < limit && (offsets[end + 1] - offsets[start]) * chipScale <= available + 0.01f)
                     {
                         if (char.IsWhiteSpace(text[end])) space = end;
                         end++;
                     }
-                    if (end < text.Length && !char.IsWhiteSpace(text[end]) && space > start) end = space;
+                    if (end < limit && !char.IsWhiteSpace(text[end]) && space > start) end = space;
                     chipLines.Add((text.Substring(start, end - start), offsets[end] - offsets[start]));
                     start = end;
                     while (start < text.Length && char.IsWhiteSpace(text[start])) start++;
                 }
-                if (chipLines.Count * size * 1.25f * chipScale <= height || chipScale <= 0.1f) return;
+                if (chipLines.Count * size * 1.25f * chipScale <= height) return;
             }
         }
 

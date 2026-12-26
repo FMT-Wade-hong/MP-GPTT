@@ -1,23 +1,27 @@
-# FeiMaoTecPlanner V1.3.3
+# FeiMaoTecPlanner V1.3.4
 
-[下載 Windows 可攜版 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.3/FMTPlanner-V1.3.3.zip) · [下載 SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.3/FMTPlanner-V1.3.3.zip.sha256)
+[下載 Windows 可攜版 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip) · [下載 SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256)
 
-將 ZIP 完整解壓縮到可寫入的資料夾，再執行 `FMTPlanner-V1.3.3.exe`。
+將 ZIP 完整解壓縮到可寫入的資料夾，再執行 `FMTPlanner-V1.3.4.exe`。
 
-## HUD 主晶片型號
+## 連線後在 HUD 確認飛控資訊
 
-- 在「配置／測試 → 軟體設定」頁面下方輸入「主晶片型號」，勾選「顯示」。連上飛控並收到有效資料後，HUD 右上角會以紅字顯示完整型號。長名稱會自動縮小或分行。
-- 電腦會自動記住文字與勾選狀態。預設不勾選，取消勾選仍會保留型號。標示文字由使用者填寫，切換機體時請核對內容。
-- 斷線、超過 3 秒未收到有效封包或回放 TLOG 時會隱藏文字。即時資料恢復後依原設定顯示。
+HUD 右上角以兩行紅字顯示主晶片型號及韌體版本。切換飛控時，程式依 UID 讀取這台電腦上對應的型號。斷線、超過 3 秒沒有有效封包或播放 TLOG 時，兩行都會隱藏。
 
-## 偏航（YAW）PID 輸入
+![模擬飛控連線的 HUD 顯示](https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.3.4/FMT/ManualImages/hud-chip-v134.png)
 
-- 修正進階調校與 VTOL 進階調校的偏航增益被限制在手冊上下限，以及較小的 D 值顯示成零的問題。飛控解鎖時仍可用鍵盤輸入較細的小數。
-- 修正完整參數列表「範圍／選項」欄在輸入第一個數字後失去焦點的問題。游標還在欄內時按 `Ctrl+S`，確認視窗會採用最新輸入值。若數字不完整，程式會提示修正。
-- 編輯欄位時只暫存修改。按「寫入參數」後，進階調校會讀回核對，未確認成功的修改會保留。
+## 從 V1.3.3 升級
 
-## 驗證與文件
+在 **配置／測試 → 軟體設定 → 主晶片型號** 勾選 **顯示**。新版沿用舊版的勾選狀態，首次使用預設開啟。
 
-本次以模擬通訊檢查 HUD 顯示、斷線與重連、偏航增益輸入和寫入後讀回。尚未使用本版進行實機飛行驗證。
+- 將輸入框留空即可自動辨識。若手動輸入名稱，該名稱會優先顯示。清空欄位即可恢復自動辨識。
+- 舊版名稱保留為離線草稿。連上對應飛控後，在輸入框按右鍵選 **套用離線草稿**。
+- 沒有有效 UID 時，手動設定只用於這次連線。若稍後收到 UID，程式會將名稱存入對應的本機紀錄。
 
-[發布驗證與限制](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.3/FMT/RELEASE-AUDIT-V1.3.3.md) · [繁體中文操作手冊](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.3/README-FMT.md) · [完整更新紀錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.3/CHANGELOG-FMT.md)
+自動辨識依據飛控回報的 STM32 型號或韌體內的硬體定義，無法確認完整封裝料號。無法取得型號時仍可手動輸入。
+
+## 驗證範圍
+
+本次使用模擬 MAVLink 通訊與離線畫面測試，涵蓋相同系統編號換機、版本查詢重試、設定保存、HUD 縮放及連續更新。尚未使用此版進行實機或飛行驗證。
+
+[發布驗證與限制](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.4/FMT/RELEASE-AUDIT-V1.3.4.md) · [繁體中文操作手冊](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.4/README-FMT.md) · [完整更新紀錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.4/CHANGELOG-FMT.md)

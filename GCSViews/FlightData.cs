@@ -1007,6 +1007,7 @@ namespace MissionPlanner.GCSViews
 
             if (disposing)
             {
+                FmtMainChipModel.Reset();
                 FuelCanForwarding?.Dispose();
                 var surfaceWindow = fmtSurfaceAngleWindow;
                 fmtSurfaceAngleWindow = null;
@@ -6655,7 +6656,9 @@ namespace MissionPlanner.GCSViews
         {
             try
             {
-                hud1.MainChipModel = FmtMainChipModel.GetDisplayText(MainV2.comPort);
+                FmtMainChipModel.Refresh(MainV2.comPort);
+                hud1.MainChipModel = FmtMainChipModel.DisplayModel;
+                hud1.MainChipFirmware = FmtMainChipModel.DisplayFirmware;
                 if (this.Visible && !this.IsDisposed)
                 {
                     UpdateFmtInitialMapZoom();

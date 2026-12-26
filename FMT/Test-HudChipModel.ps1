@@ -1,6 +1,6 @@
 param(
-    [string]$Directory = 'bin/ChipModel132/net472',
-    [string]$Output = 'tmp/ChipModel132/preview'
+    [string]$Directory = 'bin/Publish134/net472',
+    [string]$Output = 'tmp/Publish134/preview'
 )
 $ErrorActionPreference = 'Stop'
 $binary = (Resolve-Path -LiteralPath $Directory).Path
@@ -21,9 +21,9 @@ try {
     if ($LASTEXITCODE) { throw 'HUD chip model harness compilation failed' }
     Copy-Item -LiteralPath (Join-Path $binary 'FMTPlanner.exe.config') -Destination ($exe + '.config')
     Copy-Item -LiteralPath (Join-Path $binary 'FMT-SkyBlue.mpsystheme') -Destination $run
-    foreach ($phase in 'edit', 'restore', 'hidden') {
+    foreach ($phase in 'edit', 'restore', 'hidden', 'legacy', 'legacy-reload', 'legacy-updated') {
         & $exe $binary $run $images $phase
-        if ($LASTEXITCODE) { throw "HUD chip model regression in $phase" }
+        if ($LASTEXITCODE) { throw "HUD chip model regression in $phase (exit code $LASTEXITCODE)" }
     }
 } finally {
     $resolved = (Resolve-Path -LiteralPath $run).Path

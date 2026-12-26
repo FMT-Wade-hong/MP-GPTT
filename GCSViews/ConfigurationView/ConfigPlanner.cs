@@ -25,6 +25,9 @@ namespace MissionPlanner.GCSViews.ConfigurationView
         private bool chipModelDirty;
         private TextBox chipModelInput;
         private ErrorProvider chipModelError;
+        private bool refreshingChipModel;
+        private object chipEditorTarget;
+        private string chipCue;
         static temp temp;
 
         public ConfigPlanner()
@@ -51,6 +54,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             effectiveIdTimer.Tick += (s, e) =>
             {
                 if (!Visible || startup) return;
+                RefreshChipModel();
                 num_gcsid.Enabled = !MainV2.comPort.BaseStream.IsOpen;
                 if (num_gcsid.Value != MAVLinkInterface.gcssysid)
                 {
@@ -89,12 +93,12 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             var show = new CheckBox
             {
                 Name = "CHK_FmtShowChipModel", Text = "顯示", AutoSize = true,
-                Checked = FmtMainChipModel.Show, AccessibleName = "在 HUD 顯示主晶片型號"
+                Checked = FmtMainChipModel.Show, AccessibleName = "在 HUD 顯示主晶片型號及韌體版本"
             };
             chipModelInput = new TextBox
             {
                 Name = "TXT_FmtChipModel", AccessibleName = title.Text, MaxLength = 64,
-                Width = CMB_mapCache.Width * 2, Text = FmtMainChipModel.Model
+                Width = CMB_mapCache.Width * 2
             };
             Controls.AddRange(new Control[] { title, show, chipModelInput });
             title.Location = new Point(label13.Left, top + (chipModelInput.Height - title.Height) / 2);
@@ -107,17 +111,77 @@ namespace MissionPlanner.GCSViews.ConfigurationView
                 saveTimer.Stop();
                 SaveChipModel();
             };
-            EventHandler changed = (s, e) =>
+            void ScheduleSave()
             {
-                FmtMainChipModel.Model = chipModelInput.Text;
-                FmtMainChipModel.Show = show.Checked;
                 chipModelDirty = true;
                 saveTimer.Stop();
                 saveTimer.Start();
+            }
+            chipModelInput.TextChanged += (s, e) =>
+            {
+                if (refreshingChipModel) return;
+                FmtMainChipModel.Refresh(MainV2.comPort);
+                if (chipEditorTarget != FmtMainChipModel.EditorTarget)
+                {
+                    // Never apply the previous aircraft's text to a newly selected controller.
+                    RefreshChipModel();
+                    return;
+                }
+                FmtMainChipModel.Model = chipModelInput.Text;
+                ScheduleSave();
             };
-            chipModelInput.TextChanged += changed;
-            show.CheckedChanged += changed;
+            show.CheckedChanged += (s, e) =>
+            {
+                FmtMainChipModel.Show = show.Checked;
+                ScheduleSave();
+                RefreshChipModel();
+            };
+            chipModelInput.Enter += (s, e) => RefreshChipModel();
+            chipModelInput.HandleCreated += (s, e) => { chipCue = null; RefreshChipModel(); };
+            var help = new ToolTip(components);
+            help.SetToolTip(chipModelInput, "清空後自動辨識。手動型號依飛控 UID 儲存，右鍵可套用離線草稿。");
+            var menu = new ContextMenuStrip(components);
+            menu.Items.Add("恢復自動辨識", null, (s, e) => chipModelInput.Clear());
+            var applyDraft = menu.Items.Add("套用離線草稿", null, (s, e) => chipModelInput.Text = FmtMainChipModel.Draft);
+            menu.Opening += (s, e) =>
+            {
+                RefreshChipModel();
+                applyDraft.Visible = FmtMainChipModel.Live && !string.IsNullOrWhiteSpace(FmtMainChipModel.Draft);
+            };
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("剪下", null, (s, e) => chipModelInput.Cut());
+            menu.Items.Add("複製", null, (s, e) => chipModelInput.Copy());
+            menu.Items.Add("貼上", null, (s, e) => chipModelInput.Paste());
+            menu.Items.Add("全選", null, (s, e) => chipModelInput.SelectAll());
+            chipModelInput.ContextMenuStrip = menu;
+            RefreshChipModel();
             Disposed += (s, e) => SaveChipModel();
+        }
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageW", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SetChipCue(IntPtr handle, int message, IntPtr showOnFocus, string text);
+
+        private void RefreshChipModel()
+        {
+            FmtMainChipModel.Refresh(MainV2.comPort);
+            if (chipEditorTarget != FmtMainChipModel.EditorTarget || chipModelInput.Text != FmtMainChipModel.Model)
+            {
+                refreshingChipModel = true;
+                try
+                {
+                    chipEditorTarget = FmtMainChipModel.EditorTarget;
+                    chipModelInput.Text = FmtMainChipModel.Model;
+                }
+                finally { refreshingChipModel = false; }
+            }
+
+            // A cue, not textbox text: detecting a model must never create a manual override.
+            var cue = !FmtMainChipModel.Live ? "離線草稿" :
+                FmtMainChipModel.Automatic.Length != 0 ? "自動辨識  " + FmtMainChipModel.Automatic :
+                FmtMainChipModel.HasUid ? "自動辨識" : "尚未收到 UID";
+            if (cue == chipCue || !chipModelInput.IsHandleCreated || MainV2.MONO) return;
+            chipCue = cue;
+            SetChipCue(chipModelInput.Handle, 0x1501, new IntPtr(1), cue); // EM_SETCUEBANNER
         }
 
         public void Deactivate() => SaveChipModel();
@@ -350,6 +414,7 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             label2.Visible = false;
             num_gcsid.Enabled = !MainV2.comPort.BaseStream.IsOpen;
             CHK_params_bg.Enabled = FMT.FmtRelayStationIdentity.StationNumber == 1;
+            RefreshChipModel();
             startup = false;
         }
 

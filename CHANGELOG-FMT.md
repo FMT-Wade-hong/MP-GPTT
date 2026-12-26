@@ -1,5 +1,14 @@
 # FMTPlanner 版本更新紀錄
 
+## FeiMaoTecPlanner V1.3.4（2026-12-26）
+
+- 連線後，HUD 右上角第一行紅字顯示主晶片型號，第二行顯示韌體名稱與版本。支援的 ArduPilot 飛控會在通訊空閒時透過 MAVFTP 讀取硬體定義，協助辨識 STM32 型號。
+- 依飛控 UID 在本機分別記住自動辨識結果與手動名稱。手動輸入優先，清空欄位即可恢復自動辨識。V1.3.3 的文字會保留為離線草稿，連上對應飛控後可在輸入框按右鍵套用。
+- 無線鏈路恢復後重新確認飛控身分，避免相同系統編號的不同飛控沿用上一台的名稱和版本。斷線、超過 3 秒沒有有效封包或回放 TLOG 時隱藏兩行文字。
+- 若飛控未提供有效 UID，手動設定僅用於當次連線。無法辨識時會顯示「主晶片未識別」，仍可在「配置／測試 → 軟體設定」手動輸入。
+
+[V1.3.4 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.4) · [Windows ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.4.md)
+
 ## FeiMaoTecPlanner V1.3.3（2026-12-26）
 
 - 「軟體設定」新增「主晶片型號」與「顯示」勾選框。手動輸入的型號和勾選狀態會自動保存在本機，取消勾選保留文字。
