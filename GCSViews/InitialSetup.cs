@@ -269,6 +269,7 @@ namespace MissionPlanner.GCSViews
 
             AddBackstageViewPage(typeof(ConfigSiKRadio), "SIK 數傳設定", true, opt);
             AddBackstageViewPage(typeof(ConfigP400), "P400 數傳設定", true, opt);
+            AddBackstageViewPage(typeof(ConfigRadio923), "FMT Radio923 設定", true, opt);
 
             // Battery setup remains available without exposing unrelated optional pages.
             if (MainV2.DisplayConfiguration.displayBattMonitor)

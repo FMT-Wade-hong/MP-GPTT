@@ -6,7 +6,7 @@ $parent='var opt = AddBackstageViewPage(typeof(ConfigOptional), rm.GetString("ba
 if(!$source.Contains($parent)) { throw 'Optional parent must be present even with battery pages hidden' }
 $parentIndex=$source.IndexOf($parent)
 $hiddenIndex=$source.IndexOf('if (ShowFmtOptionalHardware)')
-foreach($name in @('ConfigSerialInjectGPS','ConfigSiKRadio','ConfigP400')) {
+foreach($name in @('ConfigSerialInjectGPS','ConfigSiKRadio','ConfigP400','ConfigRadio923')) {
     $pattern='AddBackstageViewPage\(typeof\('+$name+'\),[\s\S]*?\);'
     $found=[regex]::Matches($source,$pattern)
     if($found.Count -ne 1) { throw "Missing or duplicate menu: $name" }
@@ -16,4 +16,4 @@ foreach($name in @('ConfigSerialInjectGPS','ConfigSiKRadio','ConfigP400')) {
     if(!$pageType.IsSubclassOf([Windows.Forms.UserControl])) { throw "Page unavailable: $name" }
 }
 if(!$source.Contains('if (MainV2.DisplayConfiguration.displayRTKInject)')) { throw 'RTK display preference lost' }
-'PASS: three compiled page types; source registration unique, optional parent, offline visibility and RTK preference preserved; battery controls intact. No vehicle connection.'
+'PASS: four compiled page types; source registration unique, optional parent, offline visibility and RTK preference preserved; battery controls intact. No vehicle connection.'

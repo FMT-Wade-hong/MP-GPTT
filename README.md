@@ -1,4 +1,4 @@
-# FeiMaoTecPlanner V1.3.4
+# FeiMaoTecPlanner V1.3.5
 
 <p align="center">
   <a href="https://www.feimaotec.com"><img src="FMT/Assets/fmt-logo.png" alt="FMT 飛貓科技" width="420"></a>
@@ -10,19 +10,54 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip"><strong>下載 FMTPlanner V1.3.4（Windows ZIP）</strong></a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip"><strong>下載 FMTPlanner V1.3.5（Windows ZIP）</strong></a>
   ·
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256">SHA-256 校驗檔</a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip.sha256">SHA-256 校驗檔</a>
   ·
   <a href="README-FMT.md">繁體中文圖文操作手冊</a>
   ·
-  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.4">版本發布頁</a>
+  <a href="https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.5">版本發布頁</a>
 </p>
 
-![Version](https://img.shields.io/badge/version-V1.3.4-22a9dc)
+![Version](https://img.shields.io/badge/version-V1.3.5-22a9dc)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078d4)
 ![Package](https://img.shields.io/badge/package-portable%20ZIP-35a853)
 ![Language](https://img.shields.io/badge/UI-English%20%7C%20繁體中文-f0ad00)
+
+## V1.3.5 主要更新
+
+**直接在 FMTPlanner 調整 Radio923。** 開啟「初始配置 → 硬體設備（選擇性）→ FMT Radio923 設定」，選擇模組的 USB COM 埠，再按「讀取設定」。新值與模組讀回值並排顯示，琥珀色標出尚未寫入的修改。
+
+![模擬 Radio923 設定畫面，PA 上限由 100 改為 127，尚未寫入](FMT/ManualImages/radio923-v135.png)
+
+**查看各節點的通訊品質。** 設定頁可讀取快照。退出設定並恢復飛行連線後，「飛行數據」頁下方會依 Radio923 回報顯示地端與空端的訊號強度、輪詢成功率、發射等級及重送率。功率換算值僅供參考。
+
+**減少參數下載時的重複補讀。** MAVFTP 收到延遲或重複的封包時會保留已收齊的區段。使用 115200 bps COM 埠和 MAVLink 2 下載參數時，每塊資料調整為 105 位元組，啟用簽章時為 92 位元組。
+
+[Radio923 操作說明](README-FMT.md#fmt-radio923-設定) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.5.md) · [完整更新紀錄](CHANGELOG-FMT.md)
+
+## 正式版快速開始
+
+1. 下載 [FMTPlanner-V1.3.5.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip)，將 ZIP **完整解壓縮**到可寫入的資料夾。
+2. 在解壓縮後的資料夾執行 **FMTPlanner-V1.3.5.exe**。初次使用請參閱[登入說明](README-FMT.md#下載啟動與登入)並變更預設密碼。
+3. 在右上角選擇飛控的 COM 埠與傳輸速率，按 **CONNECT／連線**。
+4. 若要同時使用多個 COM 埠，在上方主選單圖示列按右鍵，選 **Connection Options** 加入另一條鏈路。從右上角下拉選單切換機體，核對埠名與系統編號。[多 COM 操作說明](README-FMT.md#多個-com-埠與系統編號)
+
+## 軟體資訊
+
+| 項目 | 內容 |
+|---|---|
+| 軟體名稱 | **FeiMaoTecPlanner V1.3.5** |
+| 執行檔 | 可攜版 `FMTPlanner-V1.3.5.exe`，自行建置時為 `FMTPlanner.exe` |
+| 公司／品牌 | **FMT 飛貓科技** |
+| 基礎專案 | ArduPilot Mission Planner |
+| 支援系統 | Windows |
+| 發布形式 | 解壓縮後即可執行的可攜式 ZIP |
+| 支援構型 | 多旋翼、定翼機、VTOL／QuadPlane、車／船 |
+| 介面語言 | 預設英文，可使用繁體中文 |
+
+<details>
+<summary>歷史版本功能與驗證紀錄（V1.3.4 及更早版本）</summary>
 
 ## V1.3.4 主要更新
 
@@ -32,30 +67,7 @@
 
 **換機時自動切換型號。** FMTPlanner 依飛控的唯一識別碼（UID）在這台電腦分別記住辨識結果和手動輸入的名稱。若飛控未提供足夠的硬體資訊，可在「配置／測試 → 軟體設定」手動填入型號。清空欄位即可恢復自動辨識。
 
-[顯示設定與舊版草稿](README-FMT.md#在-hud-顯示主晶片型號) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.4.md) · [完整更新紀錄](CHANGELOG-FMT.md)
-
-## 正式版快速開始
-
-1. 下載 [FMTPlanner-V1.3.4.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip)，將 ZIP **完整解壓縮**到可寫入的資料夾。
-2. 在解壓縮後的資料夾執行 **FMTPlanner-V1.3.4.exe**。初次使用請參閱[登入說明](README-FMT.md#下載啟動與登入)並變更預設密碼。
-3. 在右上角選擇飛控的 COM 埠與傳輸速率，按 **CONNECT／連線**。
-4. 若要同時使用多個 COM 埠，在上方主選單圖示列按右鍵，選 **Connection Options** 加入另一條鏈路。從右上角下拉選單切換機體，核對埠名與系統編號。[多 COM 操作說明](README-FMT.md#多個-com-埠與系統編號)
-
-## 軟體資訊
-
-| 項目 | 內容 |
-|---|---|
-| 軟體名稱 | **FeiMaoTecPlanner V1.3.4** |
-| 執行檔 | 可攜版 `FMTPlanner-V1.3.4.exe`，自行建置時為 `FMTPlanner.exe` |
-| 公司／品牌 | **FMT 飛貓科技** |
-| 基礎專案 | ArduPilot Mission Planner |
-| 支援系統 | Windows |
-| 發布形式 | 解壓縮後即可執行的可攜式 ZIP |
-| 支援構型 | 多旋翼、定翼機、VTOL／QuadPlane、車／船 |
-| 介面語言 | 預設英文，可使用繁體中文 |
-
-<details>
-<summary>歷史版本功能與驗證紀錄（V1.3.3 及更早版本）</summary>
+[顯示設定與舊版草稿](README-FMT.md#在-hud-顯示主晶片型號) · [V1.3.4 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.4) · [V1.3.4 發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.4.md)
 
 ## V1.3.3 主要更新
 
@@ -230,8 +242,8 @@
 
 ## 文件與下載
 
-- [V1.3.4 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.4)
-- [Windows 可攜式 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256)
+- [V1.3.5 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.5)
+- [Windows 可攜式 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip.sha256)
 - [完整繁體中文圖文操作手冊](README-FMT.md)
 - [版本變更記錄](CHANGELOG-FMT.md)
 - [FMT 飛貓科技官網](https://www.feimaotec.com)

@@ -41,6 +41,7 @@ namespace MissionPlanner.ArduPilot.Mavlink
 
         /// incremented anytime its not a retransmit
         private uint16_t seq_no = 0;
+        private byte readSession;
 
         static Dictionary<(int, int), object> locker = new Dictionary<(int, int), object>();
 
@@ -660,6 +661,9 @@ namespace MissionPlanner.ArduPilot.Mavlink
                 // only ack's
                 if (ftphead.opcode != FTPOpcode.kRspAck)
                     return true;
+                if (ftphead.size < sizeof(int))
+                    return true;
+                readSession = ftphead.session;
                 localsize = BitConverter.ToInt32(ftphead.data, 0);
                 log.Info(ftphead.req_opcode + " " + file + " " + localsize);
                 timeout.Complete = true;
@@ -695,7 +699,7 @@ namespace MissionPlanner.ArduPilot.Mavlink
             {
                 opcode = FTPOpcode.kCmdBurstReadFile,
                 seq_number = seq_no++,
-                session = 0,
+                session = readSession,
                 offset = 0,
                 size = readsize
             };
@@ -705,204 +709,180 @@ namespace MissionPlanner.ArduPilot.Mavlink
             Exception ex = null;
             SortedList<uint, uint> chunkSortedList = new SortedList<uint, uint>();
             MemoryStream answer = new MemoryStream(size);
-            var sub = _mavint.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.FILE_TRANSFER_PROTOCOL, message =>
+            // AP's @PARAM file reports an upper bound at open. Keep one block
+            // size for the entire session, including reads of missing data.
+            bool parameterFile = file.StartsWith("@PARAM/", StringComparison.Ordinal);
+            var gate = new object();
+            bool closed = false;
+            bool finished = false;
+            Action requestMissing = () =>
             {
-                if (cancel != null && cancel.IsCancellationRequested)
+                uint offset = FindMissing(chunkSortedList);
+                if (offset == size)
                 {
-                    timeout.RetriesCurrent = 999;
-                    log.Info($"cancel {payload.opcode}");
-                    return true;
-                }
-
-                var msg = (MAVLink.mavlink_file_transfer_protocol_t)message.data;
-                FTPPayloadHeader ftphead = msg.payload;
-                //log.Debug("got " + ftphead.ToJSON());
-                //log.Debug(ftphead);
-                //Console.WriteLine(ftphead);
-                // error at far end
-                if (ftphead.opcode == FTPOpcode.kRspNak)
-                {
-                    seq_no = (ushort)(ftphead.seq_number + 1);
-                    var errorcode = (FTPErrorCode)ftphead.data[0];
-                    if (errorcode == FTPErrorCode.kErrFailErrno)
-                    {
-                        var _ftp_errno = (errno)ftphead.data[1];
-                        log.Error(ftphead.req_opcode + " " + errorcode + " " + _ftp_errno);
-                        timeout.Retries = 0;
-                        ex = new Exception("Mavftp responded - " + ftphead.req_opcode + " " + errorcode + " " +
-                                           _ftp_errno);
-                    }
-                    else
-                    {
-                        log.Error(ftphead.req_opcode + " " + errorcode);
-                    }
-
-                    if (errorcode == FTPErrorCode.kErrEOF)
-                    {
-                        if (chunkSortedList.Sum(a => a.Value - a.Key) >= size)
-                        {
-                            timeout.Complete = true;
-                        }
-                        else 
-                        {
-                            var missing = FindMissing(chunkSortedList);
-                            if (missing == uint.MaxValue)
-                            {
-                                timeout.Complete = true;
-                                return true;
-                            }
-                            log.InfoFormat("Missing Part {0}", missing);
-                            //switch to part read
-                            payload.opcode = FTPOpcode.kCmdReadFile;
-                            payload.offset = missing;
-                            seq_no = (ushort)(ftphead.seq_number + 1);
-                            payload.seq_number = seq_no;
-                            fileTransferProtocol.payload = payload;
-                            timeout.RetriesCurrent = 0;
-
-                            _mavint.sendPacket(fileTransferProtocol, _sysid, _compid);
-                        }                            
-                    }
-                    return true;
-                }
-
-                // not for us or bad seq no - we get multiple packets to one request, so seq_no can be ignored here
-                if (payload.opcode != ftphead.req_opcode /*|| payload.seq_number + 1 != ftphead.seq_number*/)
-                    return true;
-                // only ack's
-                if (ftphead.opcode != FTPOpcode.kRspAck)
-                    return true;
-                // reject bad packets
-                if (ftphead.offset > size || ftphead.size > size || ftphead.offset + ftphead.size > size ||
-                    answer.Length == 0 && ftphead.offset > 0 && size < readsize)
-                    return true;
-                if (ftphead.size < readsize)
-                {
-                    // reset the file size because it was a short send from the source
-                    size = (int)(ftphead.offset + ftphead.size);
-                }
-                // we have lost data
-                if (answer.Position != ftphead.offset)
-                {
-                    log.Info($"lost data {file} at rx {ftphead.offset} vs ms {answer.Position}");
-                }
-
-                // got a valid segment, so reset retrys
-                timeout.RetriesCurrent = 0;
-                timeout.ResetTimeout();
-
-                chunkSortedList[ftphead.offset] = ftphead.offset + ftphead.size;
-
-                SimplifyChunkList(chunkSortedList);
-
-                var currentsize = chunkSortedList.Sum(a => a.Value - a.Key);
-
-                //log.Info($"got data {file} at {ftphead.offset} got {currentsize} of {size}");
-
-                answer.Seek(ftphead.offset, SeekOrigin.Begin);
-                answer.Write(ftphead.data, 0, ftphead.size);
-                timeout.ResetTimeout();
-                //log.Debug(ftphead);
-                seq_no = (ushort)(ftphead.seq_number + 1);
-                // dont move backwards
-                payload.offset = Math.Max(ftphead.offset + ftphead.size, payload.offset);
-                payload.seq_number = seq_no;
-                fileTransferProtocol.payload = payload;
-                // ignore the burst read first response
-                if (ftphead.size > 0)
-                    Progress?.Invoke(file, (int)((float)currentsize / size * 100.0));
-                if (currentsize >= size)
-                {
-                    log.InfoFormat("Done {0} {1} ", ftphead.burst_complete, ftphead.offset + ftphead.size);
+                    finished = true;
                     timeout.Complete = true;
-                    return true;
-                }
-                // we see the end, but didnt exit above on valid size, get missing parts || we are in single read mode
-                if (ftphead.offset + ftphead.size >= size || payload.opcode == FTPOpcode.kCmdReadFile)
-                {
-                    var missing = FindMissing(chunkSortedList);
-                    log.InfoFormat("Missing Part {0}", missing);
-                    //switch to part read
-                    payload.opcode = FTPOpcode.kCmdReadFile;
-                    payload.offset = missing;
-                    seq_no = (ushort)(ftphead.seq_number + 1);
-                    payload.seq_number = seq_no;
-                    fileTransferProtocol.payload = payload;
-                    timeout.RetriesCurrent = 0;
-
-                    _mavint.sendPacket(fileTransferProtocol, _sysid, _compid);
-                    return true;
-                }
-
-                if (ftphead.burst_complete == 1)
-                {
-                    log.InfoFormat("next burst {0} {1} ", ftphead.burst_complete, ftphead.offset + ftphead.size);
-                    //log.Debug("req " + payload.ToJSON());
-                    _mavint.sendPacket(fileTransferProtocol, _sysid, _compid);
-                }
-
-                return true;
-            }, _sysid, _compid);
-            timeout.WorkToDo = () =>
-            {
-                if (cancel != null && cancel.IsCancellationRequested)
-                {
-                    timeout.RetriesCurrent = 999;
-                    log.Info($"cancel {payload.opcode}");
                     return;
                 }
-                //log.Debug("req " + payload.ToJSON());
+
+                log.InfoFormat("Missing Part {0}", offset);
+                payload.opcode = FTPOpcode.kCmdReadFile;
+                payload.offset = offset;
+                payload.seq_number = seq_no;
+                fileTransferProtocol.payload = payload;
+                timeout.ResetTimeout();
                 _mavint.sendPacket(fileTransferProtocol, _sysid, _compid);
             };
-            timeout.DoWork();
-            Progress?.Invoke(file, 100);
-            _mavint.UnSubscribeToPacketType(sub);
-            answer.Position = 0;
-            if (ex != null)
-                throw ex;
-            return answer;
-        }
 
-        private void SimplifyChunkList(SortedList<uint, uint> chunkSortedList)
-        {
-            // join any overlapping chunks
-            for (int i = 0; i < chunkSortedList.Count - 1; i++)
+            var sub = _mavint.SubscribeToPacketType(MAVLink.MAVLINK_MSG_ID.FILE_TRANSFER_PROTOCOL, message =>
             {
-                var chunk = chunkSortedList.ElementAt(i);
-                var nextchunk = chunkSortedList.ElementAt(i + 1);
-                // next chunk is after this one
-                if (chunk.Value >= nextchunk.Key)
+                var msg = (MAVLink.mavlink_file_transfer_protocol_t)message.data;
+                FTPPayloadHeader ftphead = msg.payload;
+                lock (gate)
                 {
-                    chunkSortedList[chunk.Key] = nextchunk.Value;
-                    chunkSortedList.RemoveAt(i + 1);
-                    i--;
+                    if (closed || timeout.Complete || cancel?.IsCancellationRequested == true)
+                        return true;
+
+                    // A burst may end with both a short ACK and an EOF NAK.
+                    // Never let the second response start a parallel repair chain.
+                    if (ftphead.req_opcode != payload.opcode || ftphead.session != payload.session)
+                        return true;
+                    bool repair = payload.opcode == FTPOpcode.kCmdReadFile;
+                    if (repair && (ftphead.offset != payload.offset ||
+                        ftphead.seq_number != unchecked((ushort)(payload.seq_number + 1))))
+                        return true;
+
+                    if (ftphead.opcode == FTPOpcode.kRspNak)
+                    {
+                        if (ftphead.size < 1)
+                            return true;
+                        seq_no = (ushort)(ftphead.seq_number + 1);
+                        var errorcode = (FTPErrorCode)ftphead.data[0];
+                        if (errorcode == FTPErrorCode.kErrEOF && !repair)
+                        {
+                            // A lost final ACK still leaves a hole before the EOF offset.
+                            if (parameterFile && ftphead.offset > 0 && ftphead.offset >= answer.Length &&
+                                ftphead.offset <= size)
+                                size = (int)ftphead.offset;
+                            requestMissing();
+                            return true;
+                        }
+
+                        var detail = errorcode == FTPErrorCode.kErrFailErrno && ftphead.size >= 2
+                            ? " " + (errno)ftphead.data[1] : "";
+                        ex = new IOException("Mavftp responded - " + ftphead.req_opcode + " " + errorcode + detail);
+                        timeout.Complete = true;
+                        return true;
+                    }
+
+                    if (ftphead.opcode != FTPOpcode.kRspAck || ftphead.size == 0 ||
+                        ftphead.size > 239 || ftphead.offset > size || ftphead.size > size - ftphead.offset)
+                        return true;
+
+                    uint end = ftphead.offset + ftphead.size;
+                    // Overlapping duplicates cannot shorten coverage, alter the
+                    // data already received, or restart the inactivity timer.
+                    foreach (var range in chunkSortedList)
+                    {
+                        if (range.Key >= end) break;
+                        if (range.Value <= ftphead.offset) continue;
+                        if (range.Key <= ftphead.offset && range.Value >= end)
+                            return true;
+                        // A partial overlap may extend the file only when the
+                        // already received part agrees byte for byte.
+                        for (uint i = Math.Max(range.Key, ftphead.offset); i < Math.Min(range.Value, end); i++)
+                            if (answer.GetBuffer()[i] != ftphead.data[i - ftphead.offset])
+                                return true;
+                    }
+
+                    // A last block recovered by ReadFile has no burst flag.
+                    // A short response inside a known range is never the tail.
+                    if (parameterFile && ftphead.size < readsize && end >= answer.Length)
+                        size = (int)end;
+
+                    answer.Seek(ftphead.offset, SeekOrigin.Begin);
+                    answer.Write(ftphead.data, 0, ftphead.size);
+                    chunkSortedList[ftphead.offset] = end;
+                    SimplifyChunkList(chunkSortedList);
+
+                    timeout.RetriesCurrent = 0;
+                    timeout.ResetTimeout();
+                    seq_no = (ushort)(ftphead.seq_number + 1);
+                    payload.offset = Math.Max(end, payload.offset);
+                    payload.seq_number = seq_no;
+                    fileTransferProtocol.payload = payload;
+
+                    if (FindMissing(chunkSortedList) == size)
+                    {
+                        finished = true;
+                        timeout.Complete = true;
+                        return true;
+                    }
+                    var received = chunkSortedList.Sum(range => range.Value - range.Key);
+                    Progress?.Invoke(file, Math.Min(99, (int)(received * 100.0 / size)));
+
+                    if (end == size || repair)
+                        requestMissing();
+                    else if (ftphead.burst_complete == 1)
+                        _mavint.sendPacket(fileTransferProtocol, _sysid, _compid);
+
+                    return true;
                 }
-                // next chunk is inside this one
-                else if (nextchunk.Key >= chunk.Key && nextchunk.Value <= chunk.Value)
+            }, _sysid, _compid);
+
+            timeout.WorkToDo = () =>
+            {
+                lock (gate)
                 {
-                    chunkSortedList.RemoveAt(i + 1);
-                    i--;
+                    if (cancel?.IsCancellationRequested == true)
+                        timeout.Complete = true;
+                    if (!closed && !timeout.Complete)
+                        _mavint.sendPacket(fileTransferProtocol, _sysid, _compid);
                 }
+            };
+
+            try
+            {
+                bool completed = timeout.DoWork();
+                lock (gate)
+                {
+                    closed = true;
+                    cancel?.Token.ThrowIfCancellationRequested();
+                    if (ex != null)
+                        throw ex;
+                    if (!completed || !finished || answer.Length != size)
+                        throw new TimeoutException("Incomplete MAVFTP read of " + file);
+                }
+                answer.Position = 0;
+                Progress?.Invoke(file, 100);
+                return answer;
+            }
+            finally
+            {
+                lock (gate) closed = true;
+                _mavint.UnSubscribeToPacketType(sub);
             }
         }
 
-        private uint FindMissing(SortedList<uint, uint> chunkSortedList)
+        private void SimplifyChunkList(SortedList<uint, uint> chunks)
         {
-            var currentpoint = 0u;
-            foreach(var chunk in chunkSortedList)
+            // Sorted half-open ranges. Merge adjacent and nested ranges alike.
+            for (int i = 0; i + 1 < chunks.Count; )
             {
-                if(chunk.Key == currentpoint) 
+                if (chunks.Values[i] < chunks.Keys[i + 1])
                 {
-                    // update the current offset
-                    currentpoint = chunk.Value;
-                }   
-                else
-                {
-                    // something is missing
-                    return currentpoint;
+                    i++;
+                    continue;
                 }
+                chunks[chunks.Keys[i]] = Math.Max(chunks.Values[i], chunks.Values[i + 1]);
+                chunks.RemoveAt(i + 1);
             }
-            return uint.MaxValue;
+        }
+
+        private uint FindMissing(SortedList<uint, uint> chunks)
+        {
+            // After merging, the first range alone describes the complete prefix.
+            return chunks.Count == 0 || chunks.Keys[0] != 0 ? 0u : chunks.Values[0];
         }
 
         public bool kCmdCalcFileCRC32(string file, ref uint crc32, CancellationTokenSource cancel)
@@ -1495,7 +1475,7 @@ namespace MissionPlanner.ArduPilot.Mavlink
                 opcode = FTPOpcode.kCmdReadFile,
                 seq_number = seq_no++,
                 offset = 0,
-                session = 0,
+                session = readSession,
                 size = readsize
             };
             fileTransferProtocol.payload = payload;

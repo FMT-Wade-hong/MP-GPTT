@@ -1,27 +1,30 @@
-# FeiMaoTecPlanner V1.3.4
+# FeiMaoTecPlanner V1.3.5
 
-[下載 Windows 可攜版 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip) · [下載 SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256)
+[下載 Windows 可攜版 ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip) · [下載 SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip.sha256)
 
-將 ZIP 完整解壓縮到可寫入的資料夾，再執行 `FMTPlanner-V1.3.4.exe`。
+將 ZIP 完整解壓縮到可寫入的新資料夾，再執行 `FMTPlanner-V1.3.5.exe`。參數下載修正包含在隨附的 DLL，升級時請使用整套檔案。
 
-## 連線後在 HUD 確認飛控資訊
+## 在 FMTPlanner 設定 Radio923
 
-HUD 右上角以兩行紅字顯示主晶片型號及韌體版本。切換飛控時，程式依 UID 讀取這台電腦上對應的型號。斷線、超過 3 秒沒有有效封包或播放 TLOG 時，兩行都會隱藏。
+開啟 **初始配置 → 硬體設備（選擇性）→ FMT Radio923 設定**。以 USB-C 接上地面端或機載端，選擇 COM 埠後按「讀取設定」。修改時可直接輸入整數，琥珀色標出尚未寫入的項目。
 
-![模擬飛控連線的 HUD 顯示](https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.3.4/FMT/ManualImages/hud-chip-v134.png)
+![模擬 Radio923 設定頁，並排顯示讀回值、新值與通訊品質快照](https://raw.githubusercontent.com/FMT-Wade-hong/MP-GPTT/FMTPlanner-v1.3.5/FMT/ManualImages/radio923-v135.png)
 
-## 從 V1.3.3 升級
+「寫入並驗證」會先核對原值，寫入後再回讀比對，確認一致才要求模組重啟。若模組拒絕數值，可直接修正保留的編輯。地面端與機載端需分別設定。設定期間 USB 透傳會暫停，若只查看資料，按「退出並釋放」即可恢復。
 
-在 **配置／測試 → 軟體設定 → 主晶片型號** 勾選 **顯示**。新版沿用舊版的勾選狀態，首次使用預設開啟。
+## 查看通訊品質
 
-- 將輸入框留空即可自動辨識。若手動輸入名稱，該名稱會優先顯示。清空欄位即可恢復自動辨識。
-- 舊版名稱保留為離線草稿。連上對應飛控後，在輸入框按右鍵選 **套用離線草稿**。
-- 沒有有效 UID 時，手動設定只用於這次連線。若稍後收到 UID，程式會將名稱存入對應的本機紀錄。
+- 在設定頁按「讀取通訊品質」取得快照。自動 PA 的設定值是上限，快照中的 PA 是最近發送等級。
+- 恢復飛行連線後，「飛行數據」頁下方會依 Radio923 回報顯示最多四個節點的雙向 RSSI、輪詢成功率、發射等級與重送率。dBm 與 mW 為估值，缺少讀值時顯示「—」。
 
-自動辨識依據飛控回報的 STM32 型號或韌體內的硬體定義，無法確認完整封裝料號。無法取得型號時仍可手動輸入。
+## 改善 MAVFTP 參數下載
+
+修正延遲或重複封包造成已收齊的區段再次補讀。透過 115200 bps COM 埠使用 MAVLink 2 下載參數時，每塊資料由 110 改為 105 位元組，啟用簽章時為 92 位元組。此調整也適用於符合上述條件的其他數傳裝置。
 
 ## 驗證範圍
 
-本次使用模擬 MAVLink 通訊與離線畫面測試，涵蓋相同系統編號換機、版本查詢重試、設定保存、HUD 縮放及連續更新。尚未使用此版進行實機或飛行驗證。
+36 組回歸測試、Radio923 的 223 項通訊檢查與 46 項介面檢查均通過。GDI 與 OpenGL HUD 同時運行 180 秒，各完成 2,248 幀。重播遺失 9 個區塊的資料時，補讀請求從 128 次減至 9 次，重組內容一致。
 
-[發布驗證與限制](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.4/FMT/RELEASE-AUDIT-V1.3.4.md) · [繁體中文操作手冊](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.4/README-FMT.md) · [完整更新紀錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.4/CHANGELOG-FMT.md)
+本版使用模擬通訊與離線測試，尚未以實體飛控或數傳模組驗證本次建置，也未進行實飛測試。
+
+[發布驗證與限制](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.5/FMT/RELEASE-AUDIT-V1.3.5.md) · [Radio923 操作說明](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.5/README-FMT.md#fmt-radio923-設定) · [完整更新紀錄](https://github.com/FMT-Wade-hong/MP-GPTT/blob/FMTPlanner-v1.3.5/CHANGELOG-FMT.md)

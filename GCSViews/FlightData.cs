@@ -45,6 +45,7 @@ namespace MissionPlanner.GCSViews
         public static FlightData instance;
         public static GMapOverlay kmlpolygons;
         public static HUD myhud;
+        private readonly FmtRadio923Bar fmtRadio923;
         public static readonly GStreamer hudGStreamer = new GStreamer();
         public static myGMAP mymap;
         public static bool threadrun;
@@ -287,6 +288,9 @@ namespace MissionPlanner.GCSViews
                 contextMenuStripQuickView,
                 contextMenuStripMap);
             FuelCanForwarding = new FmtFuelCanForwarding(contextMenuStripHud);
+            fmtRadio923 = new FmtRadio923Bar(IsFmtTraditionalChineseUi);
+            Controls.Add(fmtRadio923);
+            fmtRadio923.SendToBack();
 
             chkFmtAirspace = new CheckBox
             {
@@ -596,6 +600,7 @@ namespace MissionPlanner.GCSViews
         {
             log.Info("Activate Called");
             FuelCanForwarding.Activate();
+            fmtRadio923.Start();
 
             OnResize(EventArgs.Empty);
 
@@ -828,6 +833,7 @@ namespace MissionPlanner.GCSViews
         public void Deactivate()
         {
             FuelCanForwarding.Stop();
+            fmtRadio923.Stop();
             if (MainV2.MONO)
             {
                 hud1.Dock = DockStyle.None;

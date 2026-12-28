@@ -1,5 +1,13 @@
 # FMTPlanner 版本更新紀錄
 
+## FeiMaoTecPlanner V1.3.5（2026-12-28）
+
+- 「初始配置」新增 [FMT Radio923 設定頁](README-FMT.md#fmt-radio923-設定)，可直接編輯地面端或機載端的參數。寫入前核對原值，寫入後回讀比對，再要求模組重啟。
+- 「飛行數據」頁可顯示 Radio923 各節點的雙向訊號強度、鏈路品質、發射等級與重送率。設定頁另提供通訊品質快照。
+- 修正 MAVFTP 遇到延遲或重複封包時反覆補讀的問題。透過 115200 bps 的 COM 埠使用 MAVLink 2 下載參數時，每塊改為 105 位元組，啟用簽章時為 92 位元組。
+
+[V1.3.5 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.5) · [Windows ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.5.md)
+
 ## FeiMaoTecPlanner V1.3.4（2026-12-26）
 
 - 連線後，HUD 右上角第一行紅字顯示主晶片型號，第二行顯示韌體名稱與版本。支援的 ArduPilot 飛控會在通訊空閒時透過 MAVFTP 讀取硬體定義，協助辨識 STM32 型號。

@@ -2050,9 +2050,16 @@ Mission Planner waits for 2 valid heartbeat packets before connecting
                                     frmProgressReporter.UpdateProgressAndStatus(i,
                                         $"Getting Param MAVFTP {sysid}-{compid} : {s}");
                             };
-                            return ftp.GetFile(
-                                // always try to get defualts, AP will send orginal format if not avalable
-                                "@PARAM/param.pck?withdefaults=1", cancel, true, 110);
+                            // Three 44-byte RF fragments fit a MAVLink 2 FTP reply
+                            // with 12 framing + 3 target + 12 FTP header bytes.
+                            // Keep the same size for all reads of this virtual file.
+                            var peer = MAVlist[sysid, compid];
+                            byte blockSize = 110;
+                            if (peer.mavlinkv2 && originalStream.BaudRate == 115200 &&
+                                originalStream.PortName?.StartsWith("COM", StringComparison.OrdinalIgnoreCase) == true)
+                                blockSize = (byte)(peer.signing ? 92 : 105);
+                            log.InfoFormat("MAVFTP parameter block size {0}", blockSize);
+                            return ftp.GetFile("@PARAM/param.pck?withdefaults=1", cancel, true, blockSize);
                         });
                         while (!paramfileTask.IsCompleted)
                         {

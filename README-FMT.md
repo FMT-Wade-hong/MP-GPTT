@@ -1,6 +1,8 @@
-# FeiMaoTecPlanner V1.3.4（FMTPlanner）使用手冊
+# FeiMaoTecPlanner V1.3.5（FMTPlanner）使用手冊
 
-下載 [FMTPlanner-V1.3.4.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.4.exe`。[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.4/FMTPlanner-V1.3.4.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.4.md) · [更新紀錄](CHANGELOG-FMT.md)
+下載 [FMTPlanner-V1.3.5.zip](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip)，完整解壓縮後執行 `FMTPlanner-V1.3.5.exe`。[SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.5/FMTPlanner-V1.3.5.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.5.md) · [更新紀錄](CHANGELOG-FMT.md)
+
+**V1.3.5 新功能**　[設定 FMT Radio923 與查看各節點通訊品質](#fmt-radio923-設定)
 
 ## 在 HUD 顯示主晶片型號
 
@@ -123,6 +125,7 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 - [接力控制與控制來源切換](#接力控制與控制來源切換)
 - [解鎖與上鎖](#解鎖與上鎖)
 - [空速計歸零](#空速計歸零)
+- [FMT Radio923 設定](#fmt-radio923-設定)
 - [P400 設定與頻率表](#p400-設定與頻率表)
 - [GPS 狀態](#gps-狀態)
 - [任務規劃與航點距離](#任務規劃與航點距離)
@@ -173,9 +176,9 @@ PCB3 v0.1.0 在油量模式、空箱與滿箱校正均有效且壓力讀值正�
 
 ![FMTPlanner V1.1.6 登入畫面](FMT/Assets/fmt-login-v111.png)
 
-1. 從 [V1.3.4 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.4)下載 `FMTPlanner-V1.3.4.zip` 和同名的 `.sha256` 校驗檔。在該資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.4.zip -Algorithm SHA256`，核對結果與校驗檔第一欄是否相同。
+1. 從 [V1.3.5 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.5)下載 `FMTPlanner-V1.3.5.zip` 和同名的 `.sha256` 校驗檔。在該資料夾開啟 PowerShell，執行 `Get-FileHash .\FMTPlanner-V1.3.5.zip -Algorithm SHA256`，核對結果與校驗檔第一欄是否相同。
 2. 將 ZIP 完整解壓縮到可寫入的資料夾，不要直接在壓縮檔內執行。
-3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.4.exe`。
+3. 開啟解壓縮資料夾中的 `FMTPlanner-V1.3.5.exe`。
 4. 在登入畫面輸入預設帳號與密碼：
 
    - 帳號：`FMT`
@@ -300,6 +303,34 @@ HUD 下方會顯示目前連線構型與模式。可用按鈕由飛控回報的�
 5. 等待飛控回傳校正完成訊息。
 
 本機修正版使用 ArduPilot 支援的 `MAV_CMD_PREFLIGHT_CALIBRATION`（`param3=1`，其餘為 0），會同時更新氣壓計校正與空速計零點；執行前的確認視窗會明確提示。先前的 `param6=2` 在 ArduPilot 4.6／4.7 會回報不支援。請以飛控訊息確認各感測器的校正結果；若失敗，新版會顯示飛控回覆代碼。詳見 [ArduPilot 官方校正說明](https://ardupilot.org/plane/docs/calibrating-an-airspeed-sensor.html#manual-offset-calibration)。
+
+## FMT Radio923 設定
+
+開啟 **初始配置 → 硬體設備（選擇性）→ FMT Radio923 設定**，不必先連線飛控。地面端和機載端需分別接上 USB-C，設定只會寫入所選的模組。
+
+1. **連接模組。** 如果飛行連線正在使用同一個 COM 埠，先中斷該連線。選擇模組的 COM 埠並按「讀取設定」。USB 使用 115200 bps、8N1，設定期間 USB 透傳會暫停。
+2. **編輯參數。** 對照「模組讀回」和「新值」。可從選單選取或直接輸入整數，右欄提供 v1.5 韌體的參考值。琥珀色表示修改尚未寫入。「還原編輯」只還原畫面上的新值。
+3. **檢查通訊。** 按「讀取通訊品質」取得當下快照。此操作保留待寫入的數值，再按一次可更新快照。
+4. **儲存或離開。** 按「寫入並驗證」後，程式會先核對模組的原值，再寫入、回讀比對並要求模組重啟。若只查看資料，按「退出並釋放」恢復 USB 透傳。
+
+![Radio923 模擬畫面，模組讀回的 PA 上限為 100，待寫入值為 127，快照顯示最近發送 PA 為 94](FMT/ManualImages/radio923-v135.png)
+
+上圖以模擬資料說明 **PA 上限與最近發送等級** 的差別。自動模式下，模組可在上限內調整發射等級。圖中的 100 是讀回的上限，127 是尚未寫入的新上限，94 是最近一次發送的等級。dBm 與 mW 是估值。使用舊版 V1 設定協定時，模組未提供 PA 控制模式欄位。
+
+若模組回覆 `ERR,RANGE`，可直接修正保留在畫面上的新值。若送出寫入命令後取消、斷線或未確認重啟，請重新連接並讀取設定，確認模組實際保存的值。
+
+### 在飛行數據頁查看 Radio923
+
+退出設定並恢復飛行連線後，收到 Radio923 狀態回報時，「飛行數據」頁面下方會自動顯示最多四個節點。此時沿用飛行連線，不需另外開啟調參工具。
+
+| 欄位 | 如何判讀 |
+|---|---|
+| 地端／空端 RSSI | 地端 RSSI 是地面端收到的空端訊號強度，空端 RSSI 是機載端收到的地端訊號強度。 |
+| 輪詢 LQ | 最近最多 32 次雙向輪詢的成功比例，並列成功次數與總次數。 |
+| 地端／空端 PA | A 代表自動，M 代表手動，數字是最近發射等級。 |
+| 地端／空端重送率 | 兩次有效回報之間，各端重送次數占發送次數的比例。首次回報或沒有發送時顯示「—」。 |
+
+舊版模組可能只提供部分資料，缺少讀值時顯示「—」。超過 3.2 秒未收到地端回報會顯示「數傳回報逾時」，超過 10 秒後自動隱藏。切換連線或斷開 COM 時會清除舊資料。
 
 ## P400 設定與頻率表
 
