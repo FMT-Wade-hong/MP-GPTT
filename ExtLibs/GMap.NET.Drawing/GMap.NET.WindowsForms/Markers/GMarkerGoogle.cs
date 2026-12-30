@@ -69,11 +69,6 @@ namespace GMap.NET.WindowsForms.Markers
       Image Bitmap;
       Image BitmapShadow;
 
-      static Image arrowshadow;
-      static Image msmarker_shadow;
-      static Image shadow_small;
-      static Image pushpin_shadow;
-
       public readonly GMarkerGoogleType Type;
 
       public GMarkerGoogle(PointLatLng p, GMarkerGoogleType type)
@@ -99,11 +94,7 @@ namespace GMap.NET.WindowsForms.Markers
             {
                Offset = new Point(-11, -Size.Height);
 
-               if(arrowshadow == null)
-               {
-                  arrowshadow = Resources.arrowshadow.ToBitmap();
-               }
-               BitmapShadow = arrowshadow;
+               BitmapShadow = GetIcon(nameof(Resources.arrowshadow));
             }
             break;
 
@@ -126,11 +117,7 @@ namespace GMap.NET.WindowsForms.Markers
             {
                Offset = new Point(-Size.Width / 2 + 1, -Size.Height + 1);
 
-               if(msmarker_shadow == null)
-               {
-                  msmarker_shadow = Resources.msmarker_shadow.ToBitmap();
-               }
-               BitmapShadow = msmarker_shadow;
+               BitmapShadow = GetIcon(nameof(Resources.msmarker_shadow));
             }
             break;
 
@@ -147,11 +134,7 @@ namespace GMap.NET.WindowsForms.Markers
             {
                Offset = new Point(-Size.Width / 2, -Size.Height + 1);
 
-               if(shadow_small == null)
-               {
-                  shadow_small = Resources.shadow_small.ToBitmap();
-               }
-               BitmapShadow = shadow_small;
+               BitmapShadow = GetIcon(nameof(Resources.shadow_small));
             }
             break;
 
@@ -160,11 +143,7 @@ namespace GMap.NET.WindowsForms.Markers
             case GMarkerGoogleType.red_big_stop:
             {
                Offset = new Point(-Size.Width / 2, -Size.Height + 1);
-               if(msmarker_shadow == null)
-               {
-                  msmarker_shadow = Resources.msmarker_shadow.ToBitmap();
-               }
-               BitmapShadow = msmarker_shadow;
+               BitmapShadow = GetIcon(nameof(Resources.msmarker_shadow));
             }
             break;
 
@@ -178,11 +157,7 @@ namespace GMap.NET.WindowsForms.Markers
             {
                Offset = new Point(-9, -Size.Height + 1);
 
-               if(pushpin_shadow == null)
-               {
-                  pushpin_shadow = Resources.pushpin_shadow.ToBitmap();
-               }
-               BitmapShadow = pushpin_shadow;
+               BitmapShadow = GetIcon(nameof(Resources.pushpin_shadow));
             }
             break;
          }
@@ -205,13 +180,17 @@ namespace GMap.NET.WindowsForms.Markers
 
       internal static Image GetIcon(string name)
       {
-          Image ret;
-         if(!iconCache.TryGetValue(name, out ret))
+         // Different map workers can request the same resource for the first time.
+         lock(iconCache)
          {
-             ret = new Bitmap(new MemoryStream(Resources.ResourceManager.GetObject(name, Resources.Culture) as byte[]));
-            iconCache.Add(name, ret);
+            Image ret;
+            if(!iconCache.TryGetValue(name, out ret))
+            {
+               ret = new Bitmap(new MemoryStream(Resources.ResourceManager.GetObject(name, Resources.Culture) as byte[]));
+               iconCache.Add(name, ret);
+            }
+            return ret;
          }
-         return ret;
       }
 
       static readonly Point[] Arrow = new Point[] { new Point(-7, 7), new Point(0, -22), new Point(7, 7), new Point(0, 2) };
@@ -256,13 +235,11 @@ namespace GMap.NET.WindowsForms.Markers
 
       public override void Dispose()
       {
-         if(Bitmap != null)
+         // Only the custom-bitmap constructor owns its image. Built-in images are shared.
+         if(Type == GMarkerGoogleType.none && Bitmap != null)
          {
-            if(!iconCache.ContainsValue(Bitmap))
-            {
-               Bitmap.Dispose();
-               Bitmap = null;
-            }
+            Bitmap.Dispose();
+            Bitmap = null;
          }
 
          base.Dispose();

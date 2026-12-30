@@ -3,12 +3,20 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
+using MissionPlanner.Utilities;
 
 namespace MissionPlanner.FMT
 {
     /// <summary>A passive observer of the selected live port. No requests or extra COM handles.</summary>
     internal sealed class FmtRadio923Bar : Control
     {
+        private const string ShowKey = "FMT_ShowRadio923Bar";
+        internal static bool ShowStatus
+        {
+            get => Settings.Instance.GetBoolean(ShowKey, true);
+            set => Settings.Instance[ShowKey] = value.ToString();
+        }
+
         private readonly Timer timer = new Timer { Interval = 250 };
         private readonly ToolTip tip = new ToolTip { AutoPopDelay = 20000 };
         private readonly object gate = new object();
@@ -30,6 +38,7 @@ namespace MissionPlanner.FMT
             zh = chinese;
             Name = "FmtRadio923Bar";
             AccessibleName = "SI4463 Radio923";
+            AutoSize = true;
             Dock = DockStyle.Bottom;
             TabStop = false;
             Visible = false;
@@ -113,31 +122,33 @@ namespace MissionPlanner.FMT
         }
 
         private int ScalePx(int px) => Math.Max(1, (int)Math.Round(px * DeviceDpi / 96.0));
-        private bool Compact => ClientSize.Width < ScalePx(1020);
+        private bool IsCompact(int width) => width < ScalePx(1020);
+        private bool Compact => IsCompact(ClientSize.Width);
         private bool Narrow => ClientSize.Width < ScalePx(640);
         private static readonly int[] WideColumns = { 10, 10, 10, 12, 21, 21, 8, 8 };
         private static readonly int[] SignalColumns = { 24, 25, 25, 26 };
         private static readonly int[] PowerColumns = { 34, 34, 16, 16 };
         private int Line => ScalePx(23);
-        private void Fit()
+        public override Size GetPreferredSize(Size proposedSize)
         {
-            if (shown == null) return;
-            int rows = expired ? 1 : (Compact ? 2 : 1) * (1 + shown.Nodes.Length);
-            int wanted = rows * Line + ScalePx(8);
-            if (Height != wanted) Height = wanted;
-        }
-
-        protected override void OnSizeChanged(EventArgs e)
-        {
-            base.OnSizeChanged(e);
-            Fit();
+            if (shown == null) return Size.Empty;
+            // Measure the map column before layout, including the first frame after being hidden.
+            int width = proposedSize.Width > 0 && proposedSize.Width < int.MaxValue
+                ? proposedSize.Width : ClientSize.Width;
+            // TableLayoutPanel includes one grid line in the first measurement, but not when painting.
+            if (Parent is TableLayoutPanel map && map.CellBorderStyle == TableLayoutPanelCellBorderStyle.Single)
+                width = Math.Min(width, Math.Max(0, map.DisplayRectangle.Width - 2));
+            int rows = expired ? 1 : (IsCompact(width) ? 2 : 1) * (1 + shown.Nodes.Length);
+            return new Size(width, rows * Line + ScalePx(8));
         }
 
         internal void Present(FmtRadio923Telemetry.Report report, long now)
         {
-            if (report != null && now - report.At > 10000) report = null;
+            if (report != null && (!ShowStatus || now - report.At > 10000)) report = null;
             bool stale = report != null && now - report.At > FmtRadio923Telemetry.TimeoutMs;
             if (ReferenceEquals(shown, report) && stale == expired) return;
+            bool resize = shown != null && report != null &&
+                (stale != expired || shown.Nodes.Length != report.Nodes.Length);
             shown = report;
             expired = stale;
             if (shown != null && !expired && shown.StandardPair && shown.TxFree <= 100)
@@ -147,8 +158,8 @@ namespace MissionPlanner.FMT
                 tip.SetToolTip(this, hint + "\n" + string.Format(detail, shown.RxErrors, shown.TxFree));
             }
             else tip.SetToolTip(this, hint);
-            Fit();
             Visible = shown != null;
+            if (resize) Parent?.PerformLayout(this, nameof(PreferredSize));
             Invalidate();
         }
 

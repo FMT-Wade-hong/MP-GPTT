@@ -1,4 +1,5 @@
 using System;
+using System.Device.Location;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
@@ -54,10 +55,7 @@ internal static class HudBindingRecoveryHarness
                     type.GetMethod("FlightData_Load", Hidden));
                 var hud = (HUD)type.GetField("hud1", Hidden).GetValue(view);
                 hud.opengl = false;
-                form.Controls.Add(view);
-                view.Dock = DockStyle.Fill;
-                form.Show();
-                Application.DoEvents();
+                VerifyGroundStationCallbacks(view, form);
                 var state = link.MAV.cs;
                 var update = type.GetMethod("updateBindingSource", Hidden);
                 var pending = type.GetField("pendingBindingUpdate", Hidden);
@@ -139,5 +137,65 @@ internal static class HudBindingRecoveryHarness
             if (writes != 0) throw new InvalidOperationException("Unexpected writes to test transport.");
         }
         Console.WriteLine("PASS: HUD page changes, reconnect, discarded and obsolete callbacks, subsequent updates. No vehicle writes.");
+    }
+
+    private static void VerifyGroundStationCallbacks(FlightData view, Form form)
+    {
+        var type = typeof(FlightData);
+        var overlay = (GMap.NET.WindowsForms.GMapOverlay)type.GetField("fmtGroundStationOverlay", Hidden).GetValue(view);
+        var ui = Thread.CurrentThread.ManagedThreadId;
+        bool wrongThread = false;
+        overlay.Markers.CollectionChanged += (sender, e) =>
+        {
+            if (Thread.CurrentThread.ManagedThreadId != ui) wrongThread = true;
+        };
+
+        // Never start OS positioning. Inject synthetic callbacks into the same handlers as Windows.
+        var watcher = new GeoCoordinateWatcher();
+        type.GetField("fmtGroundStationWatcher", Hidden).SetValue(view, watcher);
+        var onPosition = type.GetMethod("FmtGroundStationWatcher_PositionChanged", Hidden);
+        var onStatus = type.GetMethod("FmtGroundStationWatcher_StatusChanged", Hidden);
+        var refresh = type.GetMethod("updateBindingSourceWork", Hidden);
+        void Position(double latitude)
+        {
+            var fix = new GeoPosition<GeoCoordinate>(DateTimeOffset.UtcNow, new GeoCoordinate(latitude, 121));
+            onPosition.Invoke(view, new object[] { watcher, new GeoPositionChangedEventArgs<GeoCoordinate>(fix) });
+        }
+        void CheckMarkers(int count, string phase)
+        {
+            if (wrongThread || overlay.Markers.Count != count)
+                throw new InvalidOperationException($"GCS {phase}: markers={overlay.Markers.Count}, off UI={wrongThread}");
+        }
+        Task.Run(() => Position(23)).GetAwaiter().GetResult();
+        CheckMarkers(0, "before window creation");
+        form.Controls.Add(view);
+        view.Dock = DockStyle.Fill;
+        form.Show();
+        Application.DoEvents();
+        refresh.Invoke(view, null);
+        CheckMarkers(1, "first UI refresh");
+        var burst = Task.Run(() => Parallel.For(0, 1000, i => Position(22 + i * 0.001)));
+        while (!burst.IsCompleted)
+        {
+            refresh.Invoke(view, null);
+            Application.DoEvents();
+        }
+        burst.GetAwaiter().GetResult();
+        Task.Run(() => Position(24)).GetAwaiter().GetResult();
+        refresh.Invoke(view, null);
+        CheckMarkers(1, "concurrent updates");
+        if (overlay.Markers[0].Position.Lat != 24) throw new InvalidOperationException("Wrong last GCS fix");
+        Task.Run(() => onStatus.Invoke(view, new object[] { watcher,
+            new GeoPositionStatusChangedEventArgs(GeoPositionStatus.NoData) })).GetAwaiter().GetResult();
+        refresh.Invoke(view, null);
+        CheckMarkers(0, "location unavailable");
+        Position(23);
+        refresh.Invoke(view, null);
+        CheckMarkers(1, "position recovered");
+        type.GetMethod("StopFmtGroundStationLocation", Hidden).Invoke(view, null);
+        Task.Run(() => Position(25)).GetAwaiter().GetResult();
+        refresh.Invoke(view, null);
+        CheckMarkers(0, "late callback after stop");
+        Console.WriteLine("PASS: pre-handle location, concurrent fixes, UI-only markers, no data, recovery and late callback.");
     }
 }

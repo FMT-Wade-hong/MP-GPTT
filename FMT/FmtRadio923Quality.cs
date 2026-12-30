@@ -10,7 +10,9 @@ namespace MissionPlanner
         private const int StaleMs = 1250; // Radio923 link_mask()
 
         // The serial session has already verified the frame and CRC.
-        internal static string[] Lines(string payload)
+        internal static string[] Lines(string payload) => ParseSnapshot(payload, out _);
+
+        internal static string[] ParseSnapshot(string payload, out uint onlineMask)
         {
             var fields = (payload ?? "").Split(',');
             bool snapshot = fields[0] == "STAT";
@@ -30,6 +32,7 @@ namespace MissionPlanner
                 throw new InvalidDataException("Radio923 射頻狀態或連線遮罩無效。");
 
             bool ready = values[1] == 1;
+            onlineMask = ready ? values[2] : 0;
             var lines = new string[count + 1];
             string status = (snapshot ? "快照 " : "") + (ready ? "RF 正常" : "RF 未就緒");
             // Keep full 32-bit counter values on a single line even after extended use.
@@ -47,6 +50,7 @@ namespace MissionPlanner
                     throw new InvalidDataException($"Radio923 對端 {i + 1} 的通訊品質數值無效。");
 
                 bool fresh = ready && (values[2] & (1u << i)) != 0 && age < StaleMs;
+                if (!fresh) onlineMask &= ~(1u << i);
                 string state = !ready ? "射頻未就緒" : age == 65535 ? "尚未收訊" : fresh ? "在線" : "失聯";
                 string last = age == 65535 ? "" : age == 65534 ? "  ≥ 65 秒前" : $"  {age} ms 前";
                 // Ground can continue polling and report 0/32 even after losing a peer.

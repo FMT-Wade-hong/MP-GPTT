@@ -62,7 +62,7 @@ $publicArtwork = @($projectXml.SelectNodes('//EmbeddedResource[@Include]') |
     ForEach-Object { [IO.Path]::GetFileName($_.Include) })
 $publicArtwork += @('fmt-login-v111.png', 'fmt-splash-v111.png') # Screenshots linked by the public manual.
 $guides = @('README.md', 'FrameParams/README.md', 'MQTT-EMBEDDED.md', 'SIK-SETTINGS.md', 'P400-AT-README.md',
-    "RELEASE-AUDIT-V$ReleaseVersion.md", 'RELEASE-AUDIT-V1.3.4.md', 'RELEASE-AUDIT-V1.3.3.md', 'RELEASE-AUDIT-V1.3.2.md', 'RELEASE-AUDIT-V1.3.1.md', 'RELEASE-AUDIT-V1.3.0.md', 'RELEASE-AUDIT-V1.2.4.md',
+    "RELEASE-AUDIT-V$ReleaseVersion.md", 'RELEASE-AUDIT-V1.3.5.md', 'RELEASE-AUDIT-V1.3.4.md', 'RELEASE-AUDIT-V1.3.3.md', 'RELEASE-AUDIT-V1.3.2.md', 'RELEASE-AUDIT-V1.3.1.md', 'RELEASE-AUDIT-V1.3.0.md', 'RELEASE-AUDIT-V1.2.4.md',
     'RELEASE-AUDIT-V1.2.5.md', 'RELEASE-AUDIT-V1.2.6.md',
     'GitHubIssueAudit-20261127.txt', 'FullFunction-Verification-20261127.txt',
     'Stability-Verification-20261127.txt', 'ParameterDownload-Verification-20261127.txt') | Select-Object -Unique
@@ -93,7 +93,15 @@ $staleMissionPlannerOutputs = @(
 $excludedFiles = @()
 $excludedBytes = 0L
 
+function Test-Radio923PrivateFile([string]$RelativePath) {
+    $path = $RelativePath.Replace('\', '/')
+    return $path -match '(?i)\.(rdu|hex|elf)$|(^|/)(\.remote-key|remote_key\.h|(?:FMT\.)?(?:USB923Updater|Radio923Setup)\.exe(?:\.config)?)$|(^|/)(?:USB923|Radio923[-_](?:v?\d|private)[^/]*|01_STLINK|02_USB_UPDATE)/'
+}
+
 function Get-ReleaseExclusionReason([string]$RelativePath) {
+    if (Test-Radio923PrivateFile $RelativePath) {
+        return 'private radio firmware, pairing data or update utility'
+    }
     if ($RelativePath -match '(?i)(^|[\\/])(github-audit-[^\\/]+|stability-lifecycle-[^\\/]+|mission-clear-test-data|parameter-download-test-data|parameter-write-test-data)([\\/]|$)') {
         return 'isolated regression settings, signing fixtures and downloaded test data'
     }
@@ -187,6 +195,9 @@ try {
             }
 
             foreach ($document in $documentationFiles) {
+                if (Test-Radio923PrivateFile $document.Entry) {
+                    throw "Private radio file in documentation: $($document.Entry)"
+                }
                 if (-not (Test-Path -LiteralPath $document.Source -PathType Leaf)) {
                     throw "Release documentation file was not found: $($document.Source)"
                 }

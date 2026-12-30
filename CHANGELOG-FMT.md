@@ -1,5 +1,14 @@
 # FMTPlanner 版本更新紀錄
 
+## FeiMaoTecPlanner V1.3.6（2026-12-30）
+
+- [Radio923 設定頁](README-FMT.md#fmt-radio923-設定)可從地端 USB 無線讀取機載節點 1～4，每次選一台。可同步頻率、空中速率與網路 ID，分別儲存並核對兩端設定。需要同套 Radio923 v1.6 韌體，下載包不含韌體及更新工具。
+- 設定頁可區分地端不支援指令、數傳在線但遠端設定未回覆、兩端部分寫入及結果未確認。診斷過程若 USB 逾時，會釋放連線並提示重連。
+- 狀態列移到地圖下方，左側儀表區保留原有高度。可在軟體設定切換顯示並記住偏好。
+- 修正地圖圖示快取的並行存取衝突，避免已停止的定位服務更新畫面。
+
+[V1.3.6 發布頁](https://github.com/FMT-Wade-hong/MP-GPTT/releases/tag/FMTPlanner-v1.3.6) · [Windows ZIP](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.6/FMTPlanner-V1.3.6.zip) · [SHA-256 校驗檔](https://github.com/FMT-Wade-hong/MP-GPTT/releases/download/FMTPlanner-v1.3.6/FMTPlanner-V1.3.6.zip.sha256) · [發布驗證與限制](FMT/RELEASE-AUDIT-V1.3.6.md)
+
 ## FeiMaoTecPlanner V1.3.5（2026-12-28）
 
 - 「初始配置」新增 [FMT Radio923 設定頁](README-FMT.md#fmt-radio923-設定)，可直接編輯地面端或機載端的參數。寫入前核對原值，寫入後回讀比對，再要求模組重啟。

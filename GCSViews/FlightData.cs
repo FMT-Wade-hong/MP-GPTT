@@ -64,7 +64,9 @@ namespace MissionPlanner.GCSViews
             new Dictionary<int, GMapMarker>();
         private readonly Dictionary<int, bool> fmtGroundStationMarkerActive =
             new Dictionary<int, bool>();
+        private readonly object fmtGroundStationLocationLock = new object();
         private GeoCoordinateWatcher fmtGroundStationWatcher;
+        private int fmtGroundStationChanged;
         private DateTime fmtLastGroundStationMarkerRefresh = DateTime.MinValue;
         private readonly FmtFlightModeBar fmtFlightModeBar;
         internal readonly FmtFuelCanForwarding FuelCanForwarding;
@@ -288,9 +290,7 @@ namespace MissionPlanner.GCSViews
                 contextMenuStripQuickView,
                 contextMenuStripMap);
             FuelCanForwarding = new FmtFuelCanForwarding(contextMenuStripHud);
-            fmtRadio923 = new FmtRadio923Bar(IsFmtTraditionalChineseUi);
-            Controls.Add(fmtRadio923);
-            fmtRadio923.SendToBack();
+            fmtRadio923 = new FmtRadio923Bar(IsFmtTraditionalChineseUi) { Margin = Padding.Empty };
 
             chkFmtAirspace = new CheckBox
             {
@@ -1013,6 +1013,7 @@ namespace MissionPlanner.GCSViews
 
             if (disposing)
             {
+                StopFmtGroundStationLocation();
                 FmtMainChipModel.Reset();
                 FuelCanForwarding?.Dispose();
                 var surfaceWindow = fmtSurfaceAngleWindow;
@@ -2357,15 +2358,18 @@ namespace MissionPlanner.GCSViews
             tableMap.SuspendLayout();
             try
             {
-                tableMap.RowCount = 3;
+                tableMap.RowCount = 4;
                 tableMap.RowStyles.Clear();
                 // Compact FMT mission strip: a fixed caption and one execution value line.
                 tableMap.RowStyles.Add(new RowStyle(SizeType.Absolute, 55F));
                 tableMap.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
                 tableMap.RowStyles.Add(new RowStyle(SizeType.Absolute, FmtMapOptionsLayout.RowHeight));
+                // Keep telemetry with the map when swapping the HUD. A hidden bar needs no row space.
+                tableMap.RowStyles.Add(new RowStyle(SizeType.AutoSize));
                 tableMap.SetRow(splitContainer1, 1);
                 tableMap.SetRow(panel1, 2);
                 tableMap.Controls.Add(fmtAutoMissionPanel, 0, 0);
+                tableMap.Controls.Add(fmtRadio923, 0, 3);
             }
             finally
             {
@@ -4102,57 +4106,57 @@ namespace MissionPlanner.GCSViews
 
         private void StartFmtGroundStationLocation()
         {
+            if (fmtGroundStationWatcher != null)
+                return;
+
             try
             {
-                if (fmtGroundStationWatcher == null)
-                {
-                    fmtGroundStationWatcher = new GeoCoordinateWatcher(GeoPositionAccuracy.Default);
-                    fmtGroundStationWatcher.PositionChanged += FmtGroundStationWatcher_PositionChanged;
-                    fmtGroundStationWatcher.StatusChanged += FmtGroundStationWatcher_StatusChanged;
-                }
-
-                fmtGroundStationWatcher.Start(false);
+                var watcher = new GeoCoordinateWatcher(GeoPositionAccuracy.Default);
+                lock (fmtGroundStationLocationLock)
+                    fmtGroundStationWatcher = watcher;
+                watcher.PositionChanged += FmtGroundStationWatcher_PositionChanged;
+                watcher.StatusChanged += FmtGroundStationWatcher_StatusChanged;
+                watcher.Start(false);
             }
             catch (Exception ex)
             {
                 log.Debug("Windows ground-station location is unavailable", ex);
-                FmtGroundStationPositionStore.Remove(FmtRelayStationIdentity.StationNumber);
-                UpdateFmtGroundStationMarkers(true);
+                StopFmtGroundStationLocation();
             }
         }
 
         private void StopFmtGroundStationLocation()
         {
+            GeoCoordinateWatcher watcher;
+            lock (fmtGroundStationLocationLock)
+            {
+                watcher = fmtGroundStationWatcher;
+                if (watcher == null) return;
+                fmtGroundStationWatcher = null;
+                FmtGroundStationPositionStore.Remove(FmtRelayStationIdentity.StationNumber);
+                Interlocked.Exchange(ref fmtGroundStationChanged, 1);
+            }
+
+            // Stop outside the lock: Windows may still be completing a location callback.
             try
             {
-                fmtGroundStationWatcher?.Stop();
+                using (watcher)
+                {
+                    watcher.PositionChanged -= FmtGroundStationWatcher_PositionChanged;
+                    watcher.StatusChanged -= FmtGroundStationWatcher_StatusChanged;
+                    watcher.Stop();
+                }
             }
             catch (Exception ex)
             {
                 log.Debug("Unable to stop Windows ground-station location", ex);
             }
-
-            FmtGroundStationPositionStore.Remove(FmtRelayStationIdentity.StationNumber);
-            UpdateFmtGroundStationMarkers(true);
         }
 
         private void FmtGroundStationWatcher_PositionChanged(object sender,
             GeoPositionChangedEventArgs<GeoCoordinate> args)
         {
-            var coordinate = args?.Position.Location;
-            if (coordinate == null || coordinate.IsUnknown ||
-                !IsFmtValidLocation(new PointLatLng(coordinate.Latitude, coordinate.Longitude)))
-            {
-                FmtGroundStationPositionStore.Remove(FmtRelayStationIdentity.StationNumber);
-            }
-            else
-            {
-                FmtGroundStationPositionStore.Update(FmtRelayStationIdentity.StationNumber,
-                    coordinate.Latitude, coordinate.Longitude,
-                    coordinate.HorizontalAccuracy, "Windows 定位", DateTime.UtcNow);
-            }
-
-            this.BeginInvokeIfRequired((Action)(() => UpdateFmtGroundStationMarkers(true)));
+            RecordFmtGroundStationLocation(sender, args?.Position?.Location);
         }
 
         private void FmtGroundStationWatcher_StatusChanged(object sender,
@@ -4161,18 +4165,34 @@ namespace MissionPlanner.GCSViews
             if (args.Status != GeoPositionStatus.Disabled && args.Status != GeoPositionStatus.NoData)
                 return;
 
-            FmtGroundStationPositionStore.Remove(FmtRelayStationIdentity.StationNumber);
-            this.BeginInvokeIfRequired((Action)(() => UpdateFmtGroundStationMarkers(true)));
+            RecordFmtGroundStationLocation(sender, null);
         }
 
-        private void UpdateFmtGroundStationMarkers(bool force)
+        private void RecordFmtGroundStationLocation(object sender, GeoCoordinate coordinate)
         {
-            if (gMapControl1 == null || gMapControl1.IsDisposed)
+            // Callbacks can arrive on a worker before the window exists, or after a page switch.
+            lock (fmtGroundStationLocationLock)
+            {
+                if (fmtGroundStationWatcher == null || !ReferenceEquals(sender, fmtGroundStationWatcher))
+                    return;
+
+                var station = FmtRelayStationIdentity.StationNumber;
+                if (coordinate == null || coordinate.IsUnknown ||
+                    !IsFmtValidLocation(new PointLatLng(coordinate.Latitude, coordinate.Longitude)))
+                    FmtGroundStationPositionStore.Remove(station);
+                else
+                    FmtGroundStationPositionStore.Update(station, coordinate.Latitude, coordinate.Longitude,
+                        coordinate.HorizontalAccuracy, "Windows 定位", DateTime.UtcNow);
+                Interlocked.Exchange(ref fmtGroundStationChanged, 1);
+            }
+        }
+
+        private void UpdateFmtGroundStationMarkers()
+        {
+            if (!IsHandleCreated || Disposing || IsDisposed || gMapControl1 == null || gMapControl1.IsDisposed)
                 return;
-            FmtRelayControlService.UpdateLocalRuntime(
-                MainV2.comPort?.BaseStream != null && MainV2.comPort.BaseStream.IsOpen,
-                MainV2.joystick != null && MainV2.joystick.enabled);
-            if (!force && DateTime.UtcNow - fmtLastGroundStationMarkerRefresh < TimeSpan.FromSeconds(1))
+            if (Interlocked.Exchange(ref fmtGroundStationChanged, 0) == 0 &&
+                DateTime.UtcNow - fmtLastGroundStationMarkerRefresh < TimeSpan.FromSeconds(1))
                 return;
 
             fmtLastGroundStationMarkerRefresh = DateTime.UtcNow;
@@ -4985,7 +5005,9 @@ namespace MissionPlanner.GCSViews
                         if (!IsFmtValidLocation(currentloc))
                             currentloc = FmtDefaultMapPosition;
 
-                        UpdateFmtGroundStationMarkers(false);
+                        FmtRelayControlService.UpdateLocalRuntime(
+                            MainV2.comPort?.BaseStream != null && MainV2.comPort.BaseStream.IsOpen,
+                            MainV2.joystick != null && MainV2.joystick.enabled);
 
                         gMapControl1.HoldInvalidation = true;
 
@@ -6675,6 +6697,8 @@ namespace MissionPlanner.GCSViews
                         bindingSourceHud.UpdateDataSource(MainV2.comPort.MAV.cs));
                     UpdateFmtFlightModeBar();
                     fmtAutoMissionPanel.UpdateFromVehicle();
+                    // Only this UI refresh owns the marker dictionaries and map overlay.
+                    UpdateFmtGroundStationMarkers();
                     //Console.WriteLine("DONE ");
 
                     if (tabControlactions.SelectedTab == tabStatus)

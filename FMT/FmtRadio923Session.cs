@@ -39,10 +39,15 @@ namespace MissionPlanner
             if ((!v2 && (parts.Length != 11 || parts[2] != "V1")) ||
                 parts[0] != "CFG" || parts[1] != "RD923")
                 throw new InvalidDataException("RD923 設定回覆的識別碼、協定版本或欄位數不符。");
-            var data = new uint[parts.Length - 3];
+            return ParseFields(parts, 3, v2);
+        }
+
+        internal static Radio923Settings ParseFields(string[] parts, int offset, bool v2)
+        {
+            var data = new uint[parts.Length - offset];
             for (int i = 0; i < data.Length; i++)
             {
-                if (!uint.TryParse(parts[i + 3], NumberStyles.None, CultureInfo.InvariantCulture, out data[i]))
+                if (!uint.TryParse(parts[i + offset], NumberStyles.None, CultureInfo.InvariantCulture, out data[i]))
                     throw new InvalidDataException("RD923 設定回覆含有無效數值。");
             }
             return new Radio923Settings(data, v2);
@@ -51,6 +56,38 @@ namespace MissionPlanner
         public bool Equals(Radio923Settings other) => other != null && V2 == other.V2 && Fields == other.Fields;
         public override bool Equals(object obj) => Equals(obj as Radio923Settings);
         public override int GetHashCode() => Fields.GetHashCode() ^ V2.GetHashCode();
+    }
+
+    // Node is the RF address that answered. A pending change to the stored node ID
+    // does not take effect until the air unit reboots.
+    internal sealed class Radio923RemoteSettings
+    {
+        internal int Node { get; }
+        internal uint Uid { get; }
+        internal uint Revision { get; }
+        internal Radio923Settings Settings { get; }
+
+        private Radio923RemoteSettings(int node, uint uid, uint revision, Radio923Settings settings)
+        {
+            Node = node;
+            Uid = uid;
+            Revision = revision;
+            Settings = settings;
+        }
+
+        internal static Radio923RemoteSettings Parse(string payload, int node)
+        {
+            var parts = (payload ?? "").Split(',');
+            if (parts.Length != 13 || parts[0] != "RCFG" ||
+                parts[1] != node.ToString(CultureInfo.InvariantCulture) ||
+                !uint.TryParse(parts[2], NumberStyles.None, CultureInfo.InvariantCulture, out uint uid) ||
+                !uint.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out uint revision))
+                throw new InvalidDataException("RD923 機載端回覆的節點、識別碼、設定序號或欄位數不符。");
+            return new Radio923RemoteSettings(node, uid, revision, Radio923Settings.ParseFields(parts, 4, true));
+        }
+
+        internal bool Matches(uint uid, uint revision, Radio923Settings settings) =>
+            Uid == uid && Revision == revision && Settings.Equals(settings);
     }
 
     internal interface IRadio923Wire : IDisposable
@@ -62,6 +99,13 @@ namespace MissionPlanner
     internal sealed class Radio923RejectedException : IOException
     {
         internal Radio923RejectedException() : base("模組不接受這組參數（ERR,RANGE），請檢查數值和角色組合。") { }
+    }
+
+    // An explicit management reply is distinct from losing the USB connection.
+    internal sealed class Radio923RemoteException : IOException
+    {
+        internal string Code { get; }
+        internal Radio923RemoteException(string code, string message) : base(message) => Code = code;
     }
 
     // One owner serializes operations on one selected USB COM port. The page
@@ -109,11 +153,14 @@ namespace MissionPlanner
         private readonly char[] frame = new char[192];
         private bool? v2;
         private string qualityCommand;
+        private bool pendingManagementReply;
         private bool disposed;
 
         internal bool InSetup { get; private set; }
         internal bool WriteAttempted { get; private set; }
         internal bool Verified { get; private set; }
+        internal bool RemoteWriteAttempted { get; private set; }
+        internal bool RemoteVerified { get; private set; }
 
         internal FmtRadio923Session(string portName) : this(new SerialWire(portName)) { }
         internal FmtRadio923Session(IRadio923Wire wire)
@@ -141,6 +188,7 @@ namespace MissionPlanner
 
                 InSetup = true;
                 WriteAttempted = Verified = false;
+                RemoteWriteAttempted = RemoteVerified = pendingManagementReply = false;
                 v2 = null;
                 qualityCommand = null;
                 // Only this initial, explicit unknown-command reply permits V1.
@@ -164,12 +212,61 @@ namespace MissionPlanner
             return Radio923Settings.Parse(Command(v2.Value ? "GET2" : "GET", ConfigPrefix, token));
         }
 
+        // Ask the ground firmware to validate its complete proposal before changing the air link.
+        internal void CheckLocal(Radio923Settings proposal, CancellationToken token)
+        {
+            if (v2 != true || proposal == null || !proposal.V2)
+                throw new InvalidOperationException("請先讀取地面端完整設定。");
+            Command("CHECK2," + proposal.Fields, "OK,CHECK2", token);
+        }
+
+        internal Radio923RemoteSettings GetRemote(int node, CancellationToken token)
+        {
+            if (!v2.HasValue) throw new InvalidOperationException("請先讀取 RD923 設定。");
+            if (node < 1 || node > 4) throw new ArgumentOutOfRangeException(nameof(node));
+            var reply = Command("RGET," + node.ToString(CultureInfo.InvariantCulture),
+                "RCFG,", token, 2800, remote: true);
+            return Radio923RemoteSettings.Parse(reply, node);
+        }
+
+        internal Radio923RemoteSettings SetRemoteAndVerify(Radio923RemoteSettings baseline,
+            Radio923Settings proposal, CancellationToken token)
+        {
+            if (baseline == null || proposal == null || !proposal.V2)
+                throw new InvalidOperationException("請先讀取機載端完整設定。");
+            if (WriteAttempted || RemoteWriteAttempted)
+                throw new InvalidOperationException("已送出寫入要求，請重新連線並確認設定。");
+
+            var current = GetRemote(baseline.Node, token);
+            if (!current.Matches(baseline.Uid, baseline.Revision, baseline.Settings))
+                throw new IOException("機載端識別碼或設定已變更，未寫入。請重新讀取兩端。");
+            if (current.Settings.Equals(proposal)) return current;
+
+            // The air unit checks the same UID and flash generation before committing.
+            // Never retry a write, even if only the acknowledgement was lost.
+            string request = string.Format(CultureInfo.InvariantCulture, "RSET,{0},{1},{2},{3}",
+                baseline.Node, baseline.Uid, baseline.Revision, proposal.Fields);
+            var saved = Radio923RemoteSettings.Parse(Command(request, "RCFG,", token, 2800,
+                writing: true, remote: true), baseline.Node);
+            uint next = unchecked(baseline.Revision + 1);
+            if (!saved.Matches(baseline.Uid, next, proposal))
+                throw new IOException("機載端儲存回覆與預期不符，請重新讀取確認。");
+
+            var readback = GetRemote(baseline.Node, token);
+            if (!readback.Matches(baseline.Uid, next, proposal))
+                throw new IOException("機載端獨立回讀與儲存回覆不符，請重新讀取確認。");
+            RemoteVerified = true;
+            return readback;
+        }
+
         internal void SetAndVerify(Radio923Settings baseline, Radio923Settings proposal, CancellationToken token)
         {
             if (baseline == null || proposal == null || v2 != baseline.V2 || v2 != proposal.V2)
                 throw new InvalidOperationException("RD923 設定版本不符，請先重新讀取。");
             if (WriteAttempted)
                 throw new InvalidOperationException("已送出寫入要求，請重新連線並確認板端設定。");
+            if (RemoteWriteAttempted && !RemoteVerified)
+                throw new InvalidOperationException("機載端寫入結果未確認，未寫入地面端。請重新連線並讀取兩端。");
             if (!Get(token).Equals(baseline))
                 throw new IOException("板端設定已變更，未寫入。請重新讀取。");
             if (baseline.Equals(proposal)) return;
@@ -220,12 +317,44 @@ namespace MissionPlanner
             InSetup = false;
         }
 
+        private Exception RemoteFailure(string response, bool writing)
+        {
+            // OFFLINE may mean a lost RF acknowledgement after a successful save.
+            // A flash error or an unrecognized reply also leaves the outcome uncertain.
+            string message;
+            switch (response)
+            {
+                case "ERR,OFFLINE":
+                    return new Radio923RemoteException(response, "未收到機載端回覆（ERR,OFFLINE），請檢查節點、連線及兩端韌體。");
+                case "ERR,WRITE":
+                    return new Radio923RemoteException(response, "機載端儲存結果未確認（ERR,WRITE），請重新讀取。");
+                case "ERR,CMD": message = "地面端韌體不支援無線設定（ERR,CMD），仍可使用本機讀寫。"; break;
+                case "ERR,ROLE": message = "請將 USB 接至地面端模組（ERR,ROLE）。"; break;
+                case "ERR,BUSY": message = "模組忙碌或等待重啟（ERR,BUSY），請稍候重新讀取。"; break;
+                case "ERR,CONFLICT": message = "機載端識別碼或設定已變更（ERR,CONFLICT），請重新讀取兩端。"; break;
+                case "ERR,RANGE": message = "機載端節點或參數不符（ERR,RANGE）。"; break;
+                case "ERR,CRC": message = "模組回報命令校驗失敗（ERR,CRC）。"; break;
+                default: return new IOException("RD923 無線設定回覆異常「" + response + "」。");
+            }
+            if (writing) RemoteWriteAttempted = false;
+            if (writing && response == "ERR,RANGE") return new Radio923RejectedException();
+            return new Radio923RemoteException(response, message);
+        }
+
         private string Command(string payload, string expected, CancellationToken token, int timeoutMs = 2500,
-            bool allowUnknown = false, bool writing = false)
+            bool allowUnknown = false, bool writing = false, bool remote = false)
         {
             if (!InSetup) throw new InvalidOperationException("尚未進入 RD923 設定模式。");
+            if (pendingManagementReply && payload != "EXIT")
+                throw new InvalidOperationException("上次設定命令尚未確認，請退出並重新連線。");
             token.ThrowIfCancellationRequested();
-            if (writing) WriteAttempted = true;
+            bool checking = expected == "OK,CHECK2";
+            if (remote || checking)
+            {
+                pendingManagementReply = true;
+                if (writing) RemoteWriteAttempted = true;
+            }
+            else if (writing) WriteAttempted = true;
             wire.Write(Frame(payload));
             var timer = Stopwatch.StartNew();
             while (timer.ElapsedMilliseconds < timeoutMs)
@@ -233,16 +362,27 @@ namespace MissionPlanner
                 string response = Receive(timeoutMs - (int)timer.ElapsedMilliseconds, token);
                 if (response == null) break;
                 if (response == Pong) continue;
+                if (payload == "EXIT" && pendingManagementReply &&
+                    (response == "OK,CHECK2" || response.StartsWith("RCFG,", StringComparison.Ordinal) ||
+                     response.StartsWith("ERR,", StringComparison.Ordinal)))
+                {
+                    pendingManagementReply = false;
+                    continue;
+                }
+                if (remote || checking) pendingManagementReply = false;
                 if (response == expected || (expected.EndsWith(",", StringComparison.Ordinal) &&
                     response.StartsWith(expected, StringComparison.Ordinal)) || (allowUnknown && response == "ERR,CMD"))
                     return response;
                 if (response.StartsWith("ERR,", StringComparison.Ordinal))
                 {
-                    if (writing) WriteAttempted = false;
+                    if (remote) throw RemoteFailure(response, writing);
+                    // A flash error may follow a completed commit whose readback failed.
+                    if (writing && (response == "ERR,RANGE" || response == "ERR,CMD" ||
+                        response == "ERR,BUSY" || response == "ERR,CRC")) WriteAttempted = false;
                     switch (response)
                     {
-                        case "ERR,RANGE" when writing: throw new Radio923RejectedException();
-                        case "ERR,WRITE": throw new IOException("模組儲存設定失敗（ERR,WRITE），請重新讀取確認。");
+                        case "ERR,RANGE" when writing || checking: throw new Radio923RejectedException();
+                        case "ERR,WRITE": throw new IOException("模組儲存結果未確認（ERR,WRITE），請重新讀取。");
                         case "ERR,CRC": throw new IOException("模組回報命令校驗失敗（ERR,CRC）。");
                         case "ERR,CMD": throw new IOException("模組不支援 " + payload.Split(',')[0] + "（ERR,CMD）。");
                     }

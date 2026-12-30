@@ -37,6 +37,18 @@ namespace MissionPlanner.GCSViews.ConfigurationView
             InitializeComponent();
             if (components == null) components = new System.ComponentModel.Container();
             ConfigureFmtSettingsHelp();
+            var showRadio923 = new CheckBox
+            {
+                Name = "CHK_FmtShowRadio923",
+                Text = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
+                    ? "顯示 RADIO923 狀態列" : "Show RADIO923 status bar",
+                AutoSize = true,
+                Location = new Point(Math.Max(chk_tfr.Left, chk_slowMachine.Right + 8), chk_slowMachine.Top),
+                Checked = FmtRadio923Bar.ShowStatus,
+                UseVisualStyleBackColor = true
+            };
+            showRadio923.CheckedChanged += (s, e) => FmtRadio923Bar.ShowStatus = showRadio923.Checked;
+            Controls.Add(showRadio923);
             var mapIcons = new Button { Name = "BUT_FmtMapIcons", Text = "地圖載具圖示（含船／車）",
                 AutoSize = true, Location = new Point(BUT_mapCacheDir.Left, BUT_mapCacheDir.Bottom + 12) };
             mapIcons.Click += (s, e) =>

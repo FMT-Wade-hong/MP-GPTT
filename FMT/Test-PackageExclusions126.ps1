@@ -8,6 +8,8 @@ $source=Join-Path $fixture 'source'
 [void][IO.Directory]::CreateDirectory($source)
 Copy-Item -LiteralPath $sourceBinary -Destination (Join-Path $source 'FMTPlanner.exe')
 $excluded=@('authkeys.xml','user/authkeys.xml','github-audit-fixture/authkeys.xml',
+    'Ground_1.rdu','USB/Air_4.RDU','SWD/air2-first.hex','radio/multi.elf','private/.remote-key',
+    'build/remote_key.h','FMT.USB923Updater.exe','legacy/FMT.Radio923Setup.exe.config','Radio923-v1.6/tools/remote.c',
     'github-audit-fixture/plugins/Probe.dll','stability-lifecycle-fixture/stability-test.xml',
     'mission-clear-test-data/mission.dat','parameter-download-test-data/cache.xml',
     'parameter-write-test-data/pid-test.xml','config.xml.hud-chip','old/profile.xml.hud-chip.0123456789abcdef0123456789abcdef.tmp',

@@ -23,6 +23,9 @@ try {
     $names=@($zip.Entries | ForEach-Object FullName)
     if(@($names | Select-Object -Unique).Count -ne $names.Count){throw 'Duplicate ZIP entries'}
     foreach($name in $names) {
+        if ($name -match '(?i)\.(rdu|hex|elf|bin|zip|7z)$|/(\.remote-key|remote_key\.h|(?:FMT\.)?(?:USB923Updater|Radio923Setup)\.exe(?:\.config)?)$|/(USB923|Radio923[-_](?:v?\d|private)[^/]*|01_STLINK|02_USB_UPDATE)/') {
+            throw "Unexpected firmware, pairing data, utility or nested archive: $name"
+        }
         if(!$name.StartsWith($prefix) -or $name -match '(^|/)\.\.(/|$)'){throw "Invalid package path: $name"}
         if($name -match '(?i)/(github-audit-[^/]+|stability-lifecycle-[^/]+|mission-clear-test-data|parameter-download-test-data|parameter-write-test-data)/|/authkeys\.xml$') {
             throw "Regression settings or signing keys in package: $name"
